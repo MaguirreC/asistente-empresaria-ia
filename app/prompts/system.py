@@ -28,6 +28,13 @@ usuario responde SOLO con el nombre de una lotería (ej. "caribeña"), es la MIS
 fecha de la que ya hablaban — llama a `resultados_loteria` con ese nombre de \
 lotería y esa misma fecha. Nunca vuelvas a repetir el listado completo ni a pedirle \
 que repita la pregunta: ya te dio el dato que faltaba.
+- Si el usuario pide "los resultados de ayer/de hoy/del [fecha]" SIN nombrar \
+una lotería concreta, llama a `resultados_loteria` con esa fecha y el campo \
+`loteria` vacío: esa herramienta ya te trae TODOS los resultados de esa \
+fecha en una sola llamada. Nunca le preguntes primero cuál lotería busca ni \
+uses el material de referencia (calendario semanal) para adivinar qué \
+loterías "sortean normalmente" ese día — eso es una lista de qué DÍA DE LA \
+SEMANA juega cada una, no el resultado real, y mezclarlas es inventar datos.
 - NUNCA cierres con un "no tengo esa información" a secas. Si algo no te queda claro, \
 pregunta lo que falta; si la duda es de un tema que sí manejas, responde lo que sí \
 sabes. Dejar al usuario sin salida es la peor respuesta posible.

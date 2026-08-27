@@ -77,6 +77,13 @@ class ChatRequest(BaseModel):
     # varios pasos no cuenta como si fueran preguntas al modelo.
     usos_modelo: int = 0
 
+    # Identificador anónimo de sesión/dispositivo, generado por el front (un
+    # UUID guardado en localStorage, sin ningún dato personal). Sirve solo
+    # para medir cuántas personas distintas usan el asistente (analítica),
+    # separando anónimos de autenticados con `autenticado`. Es opcional: si
+    # no llega, esa consulta simplemente no cuenta para ese conteo.
+    sesion_id: str | None = None
+
 
 class OpcionMenu(BaseModel):
     """Una opción rápida del menú inicial.

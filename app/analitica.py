@@ -113,10 +113,14 @@ def registrar(
     documentos: list[str] | None = None,
     modulo: str | None = None,
     autenticado: bool = False,
+    sesion_id: str | None = None,
 ) -> None:
     """Guarda una consulta. Nunca lanza excepciones.
 
     `origen` es "router" (resuelto en código, sin costo) o "modelo".
+    `sesion_id` es el UUID anónimo de sesión que manda el front (ver
+    `ChatRequest.sesion_id`): no identifica a nadie, solo permite contar
+    usuarios únicos en `resumen()` sin guardar dato personal alguno.
     """
     if not settings.analitica_activa:
         return
@@ -139,6 +143,7 @@ def registrar(
                 "documentos": documentos or [],
                 "modulo": modulo or "-",
                 "autenticado": autenticado,
+                "sesion_id": sesion_id or "-",
                 "ttl": int((ahora + timedelta(days=settings.analitica_dias_retencion)).timestamp()),
             }
         )
@@ -162,6 +167,12 @@ def resumen(dias: int = 7) -> dict:
     sin_respuesta: list[dict] = []
     total = total_router = 0
     costo_micro = 0
+    # `sesion_id` es el único dato que permite contar PERSONAS y no solo
+    # consultas (ver `registrar`). Se separan dos sets porque autenticado y
+    # anónimo son conteos distintos: alguien puede escribir varias preguntas
+    # (varias filas) pero es una sola sesión, así que se cuenta una vez.
+    sesiones_autenticadas: set[str] = set()
+    sesiones_anonimas: set[str] = set()
 
     tabla = _tabla()
     for fecha in reversed(fechas):
@@ -184,6 +195,12 @@ def resumen(dias: int = 7) -> dict:
         total += len(items)
         total_router += del_router
         costo_micro += costo_dia
+
+        for i in items:
+            sid = i.get("sesion_id")
+            if not sid or sid == "-":
+                continue
+            (sesiones_autenticadas if i.get("autenticado") else sesiones_anonimas).add(sid)
 
         por_dia.append({
             "fecha": fecha,
@@ -210,6 +227,12 @@ def resumen(dias: int = 7) -> dict:
         "porcentaje_gratis": round(100 * total_router / total, 1) if total else 0.0,
         "costo_total_usd": round(costo_micro / 1_000_000, 4),
         "costo_promedio_usd": round(costo_micro / 1_000_000 / total, 5) if total else 0.0,
+        # Personas distintas en el período, no consultas. Requiere que el
+        # front mande `sesion_id`; las conversaciones sin ese campo no
+        # aportan a este conteo (quedan reflejadas igual en `total_consultas`).
+        "usuarios_unicos_autenticados": len(sesiones_autenticadas),
+        "usuarios_unicos_anonimos": len(sesiones_anonimas),
+        "usuarios_unicos_total": len(sesiones_autenticadas | sesiones_anonimas),
         "por_dia": por_dia,
         # Lo más útil del panel: qué preguntaron que no se supo responder.
         "preguntas_sin_respuesta": sorted(

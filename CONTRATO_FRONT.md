@@ -296,6 +296,16 @@ suyas propias).
 | `contexto` | no | `{ "modulo": "chance" }` — en qué producto está el usuario. Ver secciones 7 y 8. |
 | `flujo` | no | Estado del flujo guiado, **tal como llegó** en el turno anterior. Ver sección 7. |
 | `usos_modelo` | técnicamente opcional, en la práctica obligatorio | Cuántas respuestas de esta conversación costaron tokens. La API no lo exige, pero sin él el límite de conversación no se activa nunca. Ver abajo. |
+| `sesion_id` | recomendado | UUID anónimo de sesión/dispositivo (no un usuario real), solo para medir uso. Ver nota abajo. |
+
+> **`sesion_id` — para saber cuántas personas usan el asistente, no solo
+> cuántas preguntas recibe.** Genera un UUID (`crypto.randomUUID()`) la
+> primera vez que se abre el widget, guárdalo en `localStorage` y mándalo en
+> **todos** los `POST /chat` de ese navegador. No es un dato personal ni un
+> token de sesión — es solo un identificador aleatorio para contar sesiones
+> únicas en la analítica, separadas por `autenticado` (usuarios autenticados
+> vs. anónimos). Si no se manda, el servicio sigue funcionando igual; solo se
+> pierde ese conteo.
 
 > ⚠️ **Si `messages[-1].role` no es `"user"`, la API responde `400`.** Es
 > literal: cuando el usuario pulsa un botón o escribe algo, ese mensaje
@@ -1106,6 +1116,7 @@ sugerencia.
 - [ ] Mapear los **módulos de navegación** a las rutas reales de la web (7 de gestión + 10 de productos, incluido `doble_play`).
 - [ ] Mandar `contexto.modulo` mientras el usuario esté dentro de un producto.
 - [ ] Convertir las negritas de Markdown, escapando el resto del HTML.
+- [ ] **`sesion_id`:** generar un UUID por navegador, guardarlo en `localStorage` y mandarlo en todos los `POST /chat`. Opcional, pero sin él no se puede medir cuántas personas usan el asistente.
 
 ---
 

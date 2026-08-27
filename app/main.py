@@ -514,7 +514,10 @@ def chat(request: ChatRequest):
 
             texto_usuario = request.messages[-1].content
             registro.update(
-                pregunta=texto_usuario, modulo=modulo, autenticado=request.autenticado
+                pregunta=texto_usuario,
+                modulo=modulo,
+                autenticado=request.autenticado,
+                sesion_id=request.sesion_id,
             )
 
             # Qué fue lo último que dijo el asistente: hace falta para saber si
