@@ -280,9 +280,16 @@ def _de_la_semana(consulta: str) -> str:
 
 # Incluye las formas coloquiales: pasó en producción "y con risaralda cogí
 # algo", justo después de comparar su número con Boyacá.
+# "[a-z]?gane": pasó "peroe ncotonce sgane ?" — una letra pegada por error.
 _PREGUNTA_GANE = re.compile(
-    r"\b(gane|ganaste|gano|ganamos|perdi|acerte|pegue|le pegue|cogi|coji|saque|me salio)\b"
+    r"\b([a-z]?gane|ganaste|gano|ganamos|perdi|acerte|pegue|le pegue|cogi|coji|saque|me salio)\b"
 )
+
+# La serie del billete: "con la serie 03", "serie: 060", "serie #12". Se
+# separa ANTES de buscar la fecha: pasó en producción que "el 0978 con la
+# serie 03" se tomara como "el día 3" y comparara contra el sorteo
+# equivocado.
+_SERIE = re.compile(r"\bserie\s*(?:n(?:umero|ro|o)?\.?|#)?\s*:?\s*(\d{1,3})\b", re.IGNORECASE)
 
 # El número que jugó: 3 o 4 cifras sueltas siempre lo son (un día del mes
 # tiene 1 o 2). Con 1 o 2 cifras solo si lo dice ("jugué el 7", "número 25",
@@ -291,14 +298,19 @@ _PREGUNTA_GANE = re.compile(
 # "500 pesos", "4.500 veces", "3 de octubre". Pasó en pruebas: "¿cuánto
 # paga el chance con 4 cifras?" se tomaba como si hubiera jugado el 4.
 _NO_ES_JUGADO = r"(?!\s*(?:cifras?|pesos|mil|veces|de\s|dias?|semanas?)\b)"
-_NUMERO_LARGO = re.compile(rf"(?<![\d/.,$-])\b(\d{{3,4}})\b(?![/.,-]\d){_NO_ES_JUGADO}")
+# Con 3 o 4 cifras no hay fecha posible ("1234 de octubre" no existe), así
+# que "de" no se excluye: "el 6241 de tolima" sí es un número jugado.
+_NO_ES_JUGADO_LARGO = r"(?!\s*(?:cifras?|pesos|mil|veces)\b)"
+_NUMERO_LARGO = re.compile(rf"(?<![\d/.,$-])\b(\d{{3,4}})\b(?![/.,-]\d){_NO_ES_JUGADO_LARGO}")
 _NUMERO_CORTO = re.compile(
     rf"\b(?:numero|jugue|jugado|jugando|pata|una|con)\s+(?:el\s+|al\s+)?(\d{{1,2}})\b{_NO_ES_JUGADO}"
 )
 # Un año ("3 de octubre de 2026") no es un número jugado.
 _ANIO = re.compile(r"\b(?:de|del)\s+(19|20)\d{2}\b")
 
-_COMPARACION_PREVIA = re.compile(r"Comparé tu número \*\*(\d{1,4})\*\*")
+_COMPARACION_PREVIA = re.compile(
+    r"Comparé tu número \*\*(\d{1,4})\*\*(?: con serie \*\*(\d{1,3})\*\*)?"
+)
 
 PIDE_NUMERO = (
     "Si me dices el número que jugaste, lo comparo con el resultado según las "
@@ -306,13 +318,19 @@ PIDE_NUMERO = (
 )
 
 
-def _numero_jugado(pregunta: str) -> tuple[str | None, str]:
-    """(número que jugó el usuario, la pregunta sin ese número).
+def _numero_jugado(pregunta: str) -> tuple[str | None, str | None, str]:
+    """(número que jugó el usuario, su serie, la pregunta sin los dos).
 
-    Se quita de la pregunta para que no se confunda con una fecha: con el
+    Se quitan de la pregunta para que no se confundan con una fecha: con el
     "5898" adentro, "si cayó el 5898 en boyacá" no se entendía y se iba al
-    modelo.
+    modelo; con "serie 03", el 3 se tomaba por el día.
     """
+    serie = None
+    con_serie = _SERIE.search(pregunta)
+    if con_serie:
+        serie = con_serie.group(1)
+        pregunta = pregunta[: con_serie.start()] + " " + pregunta[con_serie.end():]
+
     sin_anios = _ANIO.sub(" ", pregunta)
     largo = _NUMERO_LARGO.search(sin_anios)
     if largo:
@@ -320,9 +338,9 @@ def _numero_jugado(pregunta: str) -> tuple[str | None, str]:
     else:
         corto = _NUMERO_CORTO.search(_normalizar(pregunta))
         if not corto:
-            return None, pregunta
+            return None, serie, pregunta
         numero = corto.group(1)
-    return numero, re.sub(rf"\b{numero}\b", " ", pregunta, count=1)
+    return numero, serie, re.sub(rf"\b{numero}\b", " ", pregunta, count=1)
 
 
 def _resultados_previos(anterior: str) -> list[tuple[str, datetime]]:
@@ -363,12 +381,14 @@ def _unir_mismo_dia(busquedas: list) -> list:
     return unidas
 
 
-def _con_comparacion(busquedas: list, jugado: str | None, pregunta_gane: bool) -> str:
+def _con_comparacion(
+    busquedas: list, jugado: str | None, pregunta_gane: bool, serie: str | None = None
+) -> str:
     """Los resultados y, si dio su número, la comparación con un solo cierre."""
     busquedas = _unir_mismo_dia(busquedas)
     partes = [texto_para_usuario(b) for b in busquedas]
     if jugado:
-        comparacion = texto_comparacion(jugado, busquedas)
+        comparacion = texto_comparacion(jugado, busquedas, serie)
         if comparacion:
             partes.append(comparacion)
     elif pregunta_gane:
@@ -386,15 +406,24 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     if _AMBIGUO.search(plano):
         return None
 
-    jugado, pregunta = _numero_jugado(pregunta)
+    jugado, serie, pregunta = _numero_jugado(pregunta)
     pregunta_gane = bool(_PREGUNTA_GANE.search(plano))
-    # El número ya se dio antes en la conversación ("y con risaralda cogí
-    # algo" después de comparar el 5898 con Boyacá): se sigue usando ese.
-    if jugado is None and pregunta_gane:
-        for previa in reversed(recientes_del_asistente):
+    # El número (y la serie) ya se dio antes en la conversación: se sigue
+    # usando. Si pregunta si ganó ("y con risaralda cogí algo"), se busca en
+    # las últimas respuestas; si no, solo cuando lo ÚLTIMO fue una
+    # comparación ("es con el lunes pasado" tras comparar el 0978: pasó en
+    # producción que la respuesta ya no comparaba).
+    if jugado is None:
+        fuentes = (
+            list(reversed(recientes_del_asistente))
+            if pregunta_gane
+            else recientes_del_asistente[-1:]
+        )
+        for previa in fuentes:
             encontrado = _COMPARACION_PREVIA.search(previa)
             if encontrado:
                 jugado = encontrado.group(1)
+                serie = serie or encontrado.group(2)
                 break
 
     consultas, resto = loterias_en(pregunta)
@@ -439,11 +468,8 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     ):
         previos = _resultados_previos(anterior)
         if previos:
-            if jugado is None:
-                previo = _COMPARACION_PREVIA.search(anterior)
-                jugado = previo.group(1) if previo else None
             return _con_comparacion(
-                [buscar(c, f) for c, f in previos], jugado, pregunta_gane
+                [buscar(c, f) for c, f in previos], jugado, pregunta_gane, serie
             )
 
     if not consultas and _PIDE_PRINCIPALES.search(plano):
@@ -499,4 +525,6 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
             return None
         return texto_para_usuario(buscar(None, fecha))
 
-    return _con_comparacion([buscar(c, fecha) for c in consultas], jugado, pregunta_gane)
+    return _con_comparacion(
+        [buscar(c, fecha) for c in consultas], jugado, pregunta_gane, serie
+    )

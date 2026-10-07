@@ -593,6 +593,17 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     para la lotería nueva. De paso, el voseo ("elegís", "ganás"), que el
     system prompt prohibía pero seguía apareciendo, se agregó al
     `_RECORDATORIO` pegado a cada mensaje: 12/12 respuestas sin voseo.
+    **Y otro caso real:** "…gané con tolima el 0978 con la serie 03" tomó
+    la serie "03" como "el día 3": buscó Tolima del sábado 03/10, no jugó,
+    y comparó contra el sorteo del 28/09 en vez del último (05/10). Luego
+    "es con el lunes pasado" dio el resultado sin comparar, y "peroe
+    ncotonce sgane ?" no se reconoció. Arreglo: la serie ("serie 03",
+    "serie: 060") se separa antes de buscar la fecha y se compara — para el
+    premio mayor del billete deben coincidir número Y serie; si solo
+    coincide el número, se dice que puede haber premio menor según el plan.
+    Un seguimiento justo después de una comparación la mantiene (mismo número
+    y serie), y "¿gané?" tolera una letra pegada ("sgane"). Con 3-4 cifras,
+    "de" ya no impide reconocer el número ("el 6241 de tolima").
 
 24. **"¿Cómo funciona el combinado?" y "¿qué es la uña?" no encontraban
     `chance-tradicional.md`.** Dos causas: (a) el título no nombraba las
