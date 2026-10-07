@@ -561,6 +561,12 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     "medelin", "noceh"), con un margen estricto. **Dato raro de la fuente:**
     Extra de Colombia aparece un miércoles (30/09), aunque el calendario de
     `knowledge/` dice sábado — revisar con el negocio.
+    **Mismo día, segundo caso:** "y de chontico de la última semana" iba al
+    modelo, que pidió UN día (hace 7) y el usuario recibió solo ese.
+    Arreglo: "[lotería] de la (última/esta) semana" trae TODOS sus sorteos de
+    los últimos 7 días, cada uno con su fecha (`buscar_ultimos_dias`); un
+    seguimiento "y del dorado?" tras esa lista sigue siendo por semana.
+    "Hace una semana" sigue siendo un día puntual.
 
 ## Regla de diseño que atraviesa todo el proyecto
 

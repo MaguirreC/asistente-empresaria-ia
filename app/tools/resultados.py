@@ -421,6 +421,33 @@ def buscar(loteria: str | None, fecha: datetime | None) -> Busqueda:
     return Busqueda("no_encontrado", loteria, fecha, None, [], dias_consultados)
 
 
+DIAS_DE_UNA_SEMANA = 7
+
+
+def buscar_ultimos_dias(loteria: str, dias: int = DIAS_DE_UNA_SEMANA) -> tuple[list[Busqueda], int]:
+    """Todos los sorteos de esa lotería en los últimos `dias` días (hoy
+    incluido), el más reciente primero. Devuelve también cuántos días se
+    pudieron consultar, para distinguir "no jugó" de "no se pudo consultar".
+
+    Para "el chontico de la última semana": `buscar` trae UN sorteo (el más
+    reciente desde una fecha), y lo que se pide son todos los de la semana.
+    """
+    hoy = datetime.now(BOGOTA)
+    encontrados: list[Busqueda] = []
+    consultados = 0
+    for atras in range(dias):
+        dia = hoy - timedelta(days=atras)
+        try:
+            sorteos = _sorteos_de(dia.strftime("%d-%m-%Y"), dia.date() == hoy.date())
+        except _SinDatos:
+            continue
+        consultados += 1
+        del_dia = [s for s in sorteos if _coincide(loteria, s.get("nombre_loteria", ""))]
+        if del_dia:
+            encontrados.append(Busqueda("ok", loteria, None, dia, del_dia, consultados))
+    return encontrados, consultados
+
+
 def _otro_dia(b: Busqueda) -> bool:
     """Pidió una fecha concreta y lo encontrado es de un día anterior."""
     return (

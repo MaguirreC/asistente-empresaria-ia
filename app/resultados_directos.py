@@ -22,10 +22,14 @@ from datetime import datetime
 
 from app.tools.resultados import (
     BOGOTA,
+    DIAS_DE_UNA_SEMANA,
+    ENLACE_RESULTADOS,
+    _HACE,
     _coincide,
     _fecha_legible,
     _parsear_fecha,
     buscar,
+    buscar_ultimos_dias,
     texto_para_usuario,
     texto_varias_para_usuario,
 )
@@ -120,11 +124,15 @@ MAX_PALABRAS_SEGUIMIENTO = 8
 # (ver `texto_para_usuario`): así se reconoce en el historial que lo anterior
 # fue un resultado, y de qué lotería.
 _ES_RESULTADO = re.compile(
-    r"^(Resultado|Resultados) del \*\*|no hubo sorteo de|^El más reciente|^Últimos resultados",
+    r"^(Resultado|Resultados) del \*\*|no hubo sorteo de|^El más reciente|^Últimos resultados"
+    r"|^Resultados de .+ de los últimos",
     re.M,
 )
 
 TITULO_PRINCIPALES = "Últimos resultados de las loterías principales:"
+
+# Marca de una respuesta con los sorteos de los últimos 7 días (`_de_la_semana`).
+_DE_LA_SEMANA = re.compile(r"^Resultados de .+ de los últimos \d+ días:", re.M)
 
 
 def _normalizar(texto: str) -> str:
@@ -235,6 +243,25 @@ def _principales(resto: str) -> str | None:
     return texto_para_usuario(del_dia._replace(sorteos=principales))
 
 
+def _de_la_semana(consulta: str) -> str:
+    """Todos los sorteos de una lotería en los últimos 7 días, cada uno con
+    su fecha. Pasó en producción: "y de chontico de la última semana" iba al
+    modelo, que consultó UN día (hace 7 días) y el usuario recibió solo ese.
+    """
+    encontrados, consultados = buscar_ultimos_dias(consulta)
+    nombre = consulta.capitalize()
+    if not consultados:
+        return f"No pude consultar los resultados en este momento. {ENLACE_RESULTADOS}"
+    if not encontrados:
+        return (
+            f"No encontré resultados de {nombre} en los últimos "
+            f"{DIAS_DE_UNA_SEMANA} días. {ENLACE_RESULTADOS}"
+        )
+    return texto_varias_para_usuario(
+        f"Resultados de {nombre} de los últimos {DIAS_DE_UNA_SEMANA} días:", encontrados
+    )
+
+
 def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     """El resultado pedido, redactado en código. None si no es claro.
 
@@ -287,6 +314,20 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
             + "\n\nSi buscas un sorteo diario (Chontico, Dorado, Astro…), dime "
             "cuál y de qué día."
         )
+
+    # "[lotería] de la (última) semana": todos sus sorteos de los 7 días, no
+    # uno. "Hace una semana" es otra cosa: un día puntual, y sigue abajo.
+    # También "y del dorado?" justo después de dar la semana de otra lotería:
+    # sigue hablando de la semana.
+    venia_de_semana = (
+        seguimiento
+        and _DE_LA_SEMANA.search(anterior)
+        and not _HABLA_DE_FECHA.search(resto)
+    )
+    if consultas and (
+        (_HABLA_DE_SEMANA.search(resto) and not _HACE.search(resto)) or venia_de_semana
+    ):
+        return "\n\n".join(_de_la_semana(c) for c in consultas)
 
     habla_de_fecha = bool(_HABLA_DE_FECHA.search(resto))
     if not consultas and seguimiento:
