@@ -123,7 +123,9 @@ def _bloque_system() -> list[dict]:
 
 
 _RECORDATORIO = (
-    "<recordatorio>No inventes pantallas, secciones, botones, modalidades, "
+    "<recordatorio>Escribe en español de Colombia, tratando de \"tú\": "
+    "\"eliges\", \"ganas\", \"puedes\", \"tienes\"; nunca voseo (\"elegís\", "
+    "\"ganás\", \"podés\", \"tenés\"). No inventes pantallas, secciones, botones, modalidades, "
     "reglas ni premios: si no está escrito en el material, no existe para ti. "
     "Si el usuario nombra algo que el material no trae, pregúntale a qué se "
     "refiere. Si quiere armar una apuesta, no se la armes tú: dile que escriba "

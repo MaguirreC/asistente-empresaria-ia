@@ -586,6 +586,13 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     De paso: "con 4 cifras", "500 pesos" o "4.500 veces" ya no se toman por
     número jugado ni por fecha, y una pregunta de "cuánto paga / cuesta /
     cómo cobro" tras un resultado ya no se trata como seguimiento.
+    **Mismo día, después:** "y con risaralda cogí algo", tras comparar el
+    5898 con Boyacá, dio el resultado sin comparar. Ahora se reconocen las
+    formas coloquiales de "¿gané?" (cogí, pegué, saqué, acerté, me salió) y,
+    si el número ya se comparó antes en la conversación, se sigue usando ese
+    para la lotería nueva. De paso, el voseo ("elegís", "ganás"), que el
+    system prompt prohibía pero seguía apareciendo, se agregó al
+    `_RECORDATORIO` pegado a cada mensaje: 12/12 respuestas sin voseo.
 
 24. **"¿Cómo funciona el combinado?" y "¿qué es la uña?" no encontraban
     `chance-tradicional.md`.** Dos causas: (a) el título no nombraba las

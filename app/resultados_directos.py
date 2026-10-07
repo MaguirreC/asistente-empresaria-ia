@@ -278,7 +278,11 @@ def _de_la_semana(consulta: str) -> str:
 # mismo resultado otra vez. La comparación es una cuenta exacta
 # (`resultados.texto_comparacion`): la hace el código, nunca el modelo.
 
-_PREGUNTA_GANE = re.compile(r"\b(gane|ganaste|gano|ganamos|perdi|acerte|pegue)\b")
+# Incluye las formas coloquiales: pasó en producción "y con risaralda cogí
+# algo", justo después de comparar su número con Boyacá.
+_PREGUNTA_GANE = re.compile(
+    r"\b(gane|ganaste|gano|ganamos|perdi|acerte|pegue|le pegue|cogi|coji|saque|me salio)\b"
+)
 
 # El número que jugó: 3 o 4 cifras sueltas siempre lo son (un día del mes
 # tiene 1 o 2). Con 1 o 2 cifras solo si lo dice ("jugué el 7", "número 25",
@@ -384,6 +388,14 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
 
     jugado, pregunta = _numero_jugado(pregunta)
     pregunta_gane = bool(_PREGUNTA_GANE.search(plano))
+    # El número ya se dio antes en la conversación ("y con risaralda cogí
+    # algo" después de comparar el 5898 con Boyacá): se sigue usando ese.
+    if jugado is None and pregunta_gane:
+        for previa in reversed(recientes_del_asistente):
+            encontrado = _COMPARACION_PREVIA.search(previa)
+            if encontrado:
+                jugado = encontrado.group(1)
+                break
 
     consultas, resto = loterias_en(pregunta)
     # "Jugué el 4793 en boyacá, ¿gané?" no dice "cayó" ni "resultado", pero
