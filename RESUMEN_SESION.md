@@ -14,18 +14,22 @@ Spring (`apostar-backend-web`); lo consume el front vía HTTP/SSE.
 (ECS Express Mode; la URL está en `CONTRATO_FRONT.md`). La **base de
 conocimiento está completa** para todos los productos que se venden hoy.
 
-> ⚠️ **El flujo guiado de compra (sección 5b) creció mucho en la última
-> sesión** (de 1 producto a 6) y todavía no lo consume ningún front real —
-> solo está probado con `TestClient` y contra los endpoints reales del
-> backend de ventas, en local. Confirmar qué versión hay corriendo en AWS
-> antes de asumir que ya incluye todo esto.
+> ⚠️ **El flujo guiado de compra (sección 5b) ya cubre 7 productos** (Betplay
+> fue el último) y todavía no lo consume ningún front real — solo está
+> probado con `TestClient` y contra los endpoints reales del backend de
+> ventas, en local. Antes de asumir qué hay en producción, mirarlo con
+> `scripts/desplegar.sh --estado`.
 
 El asistente se llama **Facibot**. La co-marca "Apostar" se eliminó de todo el
 proyecto: es Facilísimo a secas.
 
 Lo que queda es integración y operación: que el front implemente el flujo
-guiado (incluido el campo `usos_modelo`, nuevo), destrabar el despliegue
-automático, y restringir `CORS_ORIGINS`. Ver **"Lo que sigue"** más abajo.
+guiado (incluidos `usos_modelo` y `sesion_id`), que el panel administrativo
+consuma `/analitica/*` y `/admin/conocimiento`, y destrabar el despliegue
+automático. Ver **"Lo que sigue"** más abajo.
+
+> **Para Claude Code:** las reglas cortas del proyecto están en `CLAUDE.md`.
+> Este documento es el detalle: arquitectura, decisiones y bugs ya resueltos.
 
 ## Cómo correrlo
 
@@ -56,7 +60,7 @@ chance/astro" (con el guion de compra ya vetted, gratis, uno por módulo en
 respuesta enlatada arriesgada.
 
 Todos los productos con flujo guiado (`_INTENCION_AMPLIA`: chance, astro,
-chance_millonario, doble_play, baloto, miloto) reconocen además
+chance_millonario, doble_play, baloto, miloto, betplay) reconocen además
 "hacer/hazme/hágame/necesito", porque así se pide en la calle ("hazme un
 baloto"). Los otros cuatro (loteria, recargas, paquetes, recaudos) usan un set
 más angosto porque su verbo natural no es "jugar/hacer" sino uno propio
@@ -66,8 +70,9 @@ negativo para no robarle los mensajes a `chance_millonario`, que se evalúa
 antes en el diccionario.
 
 **1b. Menú de bienvenida (`GET /bienvenida`)** — al abrir el widget, el front
-pide el saludo y las opciones numeradas (**10 para anónimo, 11 con sesión**);
-todas se responden gratis. El
+pide el saludo y las opciones numeradas (**11 para anónimo, 12 con sesión**
+desde que se agregó "🏆 Jugar Betplay" — `CONTRATO_FRONT.md` § 3 todavía
+dice 10/11); todas se responden gratis. El
 usuario puede pulsar el botón o **escribir el número**. Un número suelto solo
 cuenta como opción si el menú (o el submenú que corresponda) es lo último que
 vio (si no, "1" podría ser la respuesta a otra pregunta). Para eso el menú
@@ -172,9 +177,9 @@ conocimiento estático:
 
 **5. Co-piloto informativo (`app/router.py` + `CONTRATO_FRONT.md`)** —
 campo `contexto: {"modulo": "recaudo"}` que el front manda en
-cada mensaje. Acción `ayuda_compra` da un saludo guiado gratis. **Seis
+cada mensaje. Acción `ayuda_compra` da un saludo guiado gratis. **Siete
 productos ya no pasan por aquí: tienen flujo guiado** (5b) — chance, astro,
-chance_millonario, doble_play, baloto, miloto; esto aplica a los otros 4
+chance_millonario, doble_play, baloto, miloto, betplay; esto aplica a los otros 4
 (loteria, recargas, paquetes, recaudos). El guion **orienta sobre qué
 decidir, no dónde hacer clic** — no conocemos la UI real del front, así que
 no se inventan instrucciones de "toca aquí". Además, el backend también
@@ -182,8 +187,9 @@ puede **sugerirle al front** que muestre el botón de ayuda (evento SSE
 `sugerencia_accion`), cuando hay `contexto.modulo` activo y la respuesta que
 se acaba de dar no fue ya ese guion — para no ofrecerlo dos veces seguidas.
 
-**5b. Flujo guiado de compra (`app/flujos/`)** — ⭐ **seis productos ya**:
-Chance, Astro, Chance Millonario, Doble Play Regional, Baloto y MiLoto. En
+**5b. Flujo guiado de compra (`app/flujos/`)** — ⭐ **siete productos ya**:
+Chance, Astro, Chance Millonario, Doble Play Regional, Baloto, MiLoto y
+Betplay. En
 vez de mandar al usuario a la pantalla y dejarlo solo, le arma la apuesta
 desde el chat preguntando paso a paso, y al final le devuelve al front un
 **formulario listo para rellenar** (distinto en forma para cada producto —
@@ -198,7 +204,7 @@ Piezas:
   loterías por hora de cierre — nació en Chance, la reusan
   chance_millonario.py y doble_play.py).
 - `app/flujos/chance.py`, `astro.py`, `chance_millonario.py`, `doble_play.py`,
-  `baloto.py`, `miloto.py` — una "receta" por producto. Agregar uno nuevo es
+  `baloto.py`, `miloto.py`, `betplay.py` — una "receta" por producto. Agregar uno nuevo es
   escribir otra receta, no código nuevo (salvo que necesite un patrón que
   ninguna otra usa todavía).
 - `app/tools/loterias_acumulados.py` — loterías vigentes para Chance
@@ -266,6 +272,13 @@ Decisiones que conviene no reabrir sin entender por qué:
   que sí queda fuera del flujo (backend real lo soporta, guion informativo no
   lo promete): comprar para **varios sorteos seguidos** (`durations` en
   `/baloto/reglas`).
+- **Betplay es el flujo más corto: un solo paso, el monto**, y el formulario
+  es `{"producto": "betplay", "monto": N}`. Betplay es una cuenta externa,
+  así que no hay números ni modalidades. **No se valida un mínimo ni un
+  máximo** porque el negocio no los ha confirmado y no hay documento de
+  Betplay en `knowledge/`. Si se confirma un rango, se agrega en
+  `_interpretar_monto`. `CONTRATO_FRONT.md` todavía no documenta este
+  formulario en § 7.4.
 - Salidas de emergencia: `cancelar` corta, `atrás` deshace el último dato.
 
 Eventos SSE nuevos: `opciones_flujo` (botones del paso), `flujo` (estado a
@@ -302,7 +315,51 @@ absurda en producción).
 `logger.info` con pregunta, respuesta, acción, módulo y destino de
 navegación de cada turno, pensado para depurar en los logs del servidor
 (CloudWatch en producción) sin tener que reproducir nada aparte. No depende
-de que la analítica de DynamoDB (`app/analitica.py`) esté configurada.
+de que la analítica de DynamoDB (`app/analitica.py`) esté configurada. Los
+health checks del ALB se filtran del log de acceso (`_SinHealthChecks`):
+eran el 99,8% de las líneas. Los 4xx y 422 también se loguean, con el
+detalle y, para el 422, el body crudo.
+
+**10. Analítica (`app/analitica.py` + `app/categorias.py`)** — cada turno se
+guarda en DynamoDB (tabla `asistente-ia-consultas`, partición por fecha,
+TTL de 90 días) **después** del `done`, y nunca lanza excepciones: si falla,
+el usuario no se entera. Antes de guardar se enmascaran correos y números de
+6 cifras o más (cédulas, teléfonos, tarjetas); los de 3-5 cifras se dejan
+porque son números de chance. No se guarda identidad: solo `sesion_id`, un
+UUID anónimo que genera el front, para contar **usuarios únicos**
+(autenticados y anónimos por separado).
+
+`categorias.py` clasifica cada consulta en una **intención** (compra,
+problema, información, cuenta, navegación, otro) y un **tema**. La
+clasificación se hace **al leer** (`resumen()` y `exportar_csv()`), no al
+guardar: así funciona sobre registros viejos y las reglas se pueden corregir
+y volver a medir. Usa tres señales, de más a menos confiable: la `accion`
+del botón, palabras clave del texto y los documentos que eligió el
+retrieval. Ante la duda clasifica como `otro`, nunca adivina. **Si se agrega
+una `ACCION_*` nueva en `router.py`, hay que agregarla a `_POR_ACCION`**:
+si no, cae en `otro`.
+
+Endpoints protegidos con `X-Admin-Key`: `/analitica/resumen` (agregados,
+listas recortadas a 100) y `/analitica/exportar` (CSV completo, con BOM para
+Excel y con las preguntas neutralizadas contra inyección de fórmulas). Las
+fechas se agrupan en **UTC**: una consulta hecha después de las 7 p. m. hora
+de Colombia cuenta para el día siguiente.
+
+**11. Base de conocimiento en S3 + panel admin (`app/knowledge_loader.py`)**
+— con `KNOWLEDGE_S3_BUCKET` configurado (en producción:
+`asistente-ia-conocimiento`, prefijo `knowledge/`), los `.md` se leen de S3
+una vez por proceso. Si S3 falla o el bucket está vacío, se usan los `.md`
+de la imagen como respaldo. `/admin/conocimiento` permite listar, leer y
+guardar documentos desde el panel. Guardar invalida la caché (documentos y
+embeddings) **solo de la tarea que atendió el PUT**: con varias tareas, las
+demás sirven la versión vieja hasta reiniciar (aceptado, ver
+`DESPLIEGUE_AWS.md` § 5ter). El nombre se valida
+(`[a-z0-9][a-z0-9-]{0,79}`) para que no pueda salirse del prefijo.
+
+**Consecuencia práctica:** en producción, editar un `.md` del repo y
+desplegar **no aplica el cambio**. Hay que subirlo con
+`scripts/desplegar.sh --conocimiento archivo.md`, que primero muestra el
+diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
 
 ## Bugs reales encontrados y corregidos (para no repetirlos)
 
@@ -489,14 +546,16 @@ modelo redacta y decide intención; no hace cuentas ni compara.
 
 ## Base de conocimiento — estado (`app/knowledge/*.md`)
 
-**24 documentos, todos los productos que se venden hoy están cubiertos:**
+**25 documentos, todos los productos que se venden hoy están cubiertos**
+(excepto Betplay, que tiene flujo guiado pero no tiene documento):
 
 - *Cuenta y plataforma:* registro y cuenta, ingreso y contraseña, saldo y
   recargas, pagos y transacciones, transacciones declinadas, premios, colillas,
   PQRS y contacto, perfil y datos personales, legal y juego responsable.
 - *Juegos:* chance tradicional, otras modalidades (Mega/Súper Chance, Paga Más,
-  Doble Play local y regional), calendario de loterías principales, lotería
-  tradicional (billetes), Baloto, MiLoto, Astro, Chance Millonario.
+  Doble Play local y regional), calendario de loterías principales, loterías
+  diarias, lotería tradicional (billetes), Baloto, MiLoto, Astro, Chance
+  Millonario.
 - *Otros productos:* recargas de celular, paquetes, recaudos, cupones, códigos
   promocionales.
 
@@ -521,8 +580,15 @@ revisar cada enero el umbral de retención, que está atado a la UVT.
    regulatorias (Coljuegos u otra fuente confiable) antes de guardarlo.
 4. Se escribe el `.md` en `app/knowledge/`.
 5. Si el servidor está corriendo con `run_dev.py`, el archivo nuevo se
-   recarga solo (vigila `*.md`). Si no, hay que reiniciar.
+   recarga solo (vigila `*.md`). Si no, hay que reiniciar. (En local, sin
+   `KNOWLEDGE_S3_BUCKET` en el `.env`, se lee del disco.)
 6. Se verifica que el modelo responda bien preguntando en la interfaz.
+7. Se lleva a producción con `scripts/desplegar.sh --conocimiento archivo.md`
+   y después se despliega o reinicia. Revisar el diff antes de confirmar.
+
+El área comercial también puede editar documentos directamente desde el
+panel administrativo. Esos cambios quedan solo en S3: si se quieren en el
+repo, hay que traerlos a mano.
 
 ## Lo que falta por fases
 
@@ -533,8 +599,9 @@ revisar cada enero el umbral de retención, que está atado a la UVT.
 | 3. Herramientas (datos en vivo) | ✅ Loterías, acumulados y resultados. Los datos privados (saldo/historial/puntos) **no se consultan por decisión de diseño**: se enruta al usuario a su pantalla |
 | 4. Co-piloto de compra | ✅ Mecanismo completo en ambos sentidos (front→backend y backend→front) y guion de ayuda para los 10 productos vigentes |
 | 5. Router de botones y menú | ✅ Menú numerado, submenús, navegación a módulos, todo gratis |
-| 6. Infraestructura AWS (despliegue) | ✅ ECS Express Mode. **Falta confirmar si lo desplegado incluye el flujo guiado y todo lo de esta sesión** |
-| 7. Flujo guiado de compra | 🟡 Chance, Astro, Chance Millonario, Doble Play Regional, Baloto y MiLoto completos y probados en local (incluido contra los endpoints reales del backend de ventas). Falta: que el front lo implemente (incluido `usos_modelo`), redesplegar, y las recetas de Lotería/Recargas/Paquetes/Recaudos si el negocio las quiere |
+| 6. Infraestructura AWS (despliegue) | ✅ ECS Express Mode, conocimiento en S3, analítica en DynamoDB, presupuesto con bloqueo. Despliegue manual con `scripts/desplegar.sh` (el de GitHub Actions sigue bloqueado) |
+| 7. Flujo guiado de compra | 🟡 Chance, Astro, Chance Millonario, Doble Play Regional, Baloto, MiLoto y Betplay completos y probados en local (incluido contra los endpoints reales del backend de ventas). Falta: que el front lo implemente (incluidos `usos_modelo` y `sesion_id`), y las recetas de Lotería/Recargas/Paquetes/Recaudos si el negocio las quiere |
+| 8. Panel administrativo | 🟡 Backend listo: `/analitica/resumen` (con intención, tema y usuarios únicos), `/analitica/exportar` (CSV) y `/admin/conocimiento`. Lo construye el front administrativo |
 
 ## Despliegue (Fase 6) — cómo hacerlo
 
@@ -546,7 +613,9 @@ completo) **no hacen falta sticky sessions**: cualquier instancia atiende
 cualquier petición. Un WebSocket ataría cada usuario a una instancia y
 obligaría a manejar reconexiones y despliegues sin cortar conexiones vivas.
 
-**Dónde: ECS Fargate detrás de un ALB.** El `Dockerfile` ya está listo y el
+**Dónde: ECS Fargate detrás de un ALB** (hoy, en ECS Express Mode). Ojo:
+`DESPLIEGUE_AWS.md` todavía arranca hablando de App Runner, que fue el plan
+original; lo vigente para actualizar está en su § 6. El `Dockerfile` ya está listo y el
 contenedor toma las credenciales del **rol IAM de la task** — sin llaves en el
 `.env`.
 
@@ -581,12 +650,18 @@ apaga, porque con recarga automática se reiniciaría en cada archivo guardado.
 1. **Que el front implemente el flujo guiado completo** (`CONTRATO_FRONT.md`
    § 7), que ya no es solo Chance. En concreto: guardar y reenviar `flujo`,
    pintar `opciones_flujo` como botones, con `formulario` rellenar la pantalla
-   que corresponda (**cuatro formas distintas** de formulario — 7.4 a 7.4.3,
-   no asumir que son iguales), manejar los dos submenús nuevos (2.1 y 2.2), y
-   **sumar/reenviar `usos_modelo`** (sin esto el límite de conversación nunca
-   se activa). Ojo con dos detalles que rompen callados: `navegacion` **puede
-   llegar dos veces** en la misma respuesta (hay que acumular, no
-   sobrescribir), y el menú **pasó de 7/8 a 8/9 opciones**.
+   que corresponda (**cinco formas distintas** de formulario — 7.4 a 7.4.3,
+   más la de Betplay, que no está documentada; no asumir que son iguales),
+   manejar los submenús (2.1 a 2.4), **sumar/reenviar `usos_modelo`** (sin
+   esto el límite de conversación nunca se activa) y mandar `sesion_id` (sin
+   esto no se cuentan usuarios únicos). Ojo con dos detalles que rompen
+   callados: `navegacion` **puede llegar dos veces** en la misma respuesta
+   (hay que acumular, no sobrescribir), y el menú ahora tiene **11/12
+   opciones**.
+1b. **Poner al día `CONTRATO_FRONT.md`:** el § 3 todavía dice 10/11 opciones
+   y falta el formulario de Betplay en § 7.4. Además falta confirmar con el
+   negocio el monto mínimo y máximo de Betplay, y si hace falta un
+   `betplay.md` en la base de conocimiento.
 2. **Que el front agregue el mensaje del usuario a `messages` antes de
    mandarlo.** Ahora es un requisito duro: `POST /chat` responde 400 si
    `messages[-1].role` no es `"user"` (ver bug #18). Si el front actual no lo
@@ -594,8 +669,9 @@ apaga, porque con recarga automática se reiniciaría en cada archivo guardado.
 3. **Confirmar con el front qué identificador de lotería usa** el endpoint de
    compra (`codigo` o `id`), para Chance/Chance Millonario/Doble Play. Hoy se
    mandan los cuatro campos por las dudas.
-4. **Redesplegar en AWS** con todo lo de esta sesión (ver aviso al inicio del
-   documento — hay que confirmar primero qué versión hay corriendo).
+4. **Mantener producción al día** con `scripts/desplegar.sh` (`--estado`
+   dice qué imagen corre). Recordar que el conocimiento va aparte, con
+   `--conocimiento`.
 5. **Verificar si la pantalla de Chance acepta las 4 modalidades con números de
    3 cifras.** Hoy el flujo las ofrece todas; si la UI restringe alguna, hay que
    filtrarlas en `_paso_modalidades`.
@@ -624,9 +700,14 @@ Pendientes chicos:
 - **Despliegue automático**: el workflow de GitHub Actions está listo y los
   roles de AWS creados, pero la cuenta de GitHub está **bloqueada por
   facturación** y el job no llega a arrancar. Al destrabarlo, basta con
-  *Re-run all jobs*; no hace falta volver a hacer push.
-- **`CORS_ORIGINS`** sigue en `*`. Restringirlo al dominio del front antes de
-  salir a producción (se cambia como variable de entorno y se redespliega).
+  *Re-run all jobs*; no hace falta volver a hacer push. Mientras tanto se
+  despliega con `scripts/desplegar.sh`. Si se reactiva, revisar que el
+  workflow no pise lo que hace el script (los dos actualizan el mismo
+  servicio y el tag `:latest`).
+- **`CORS_ORIGINS`**: el valor por defecto en `config.py` y `.env.example`
+  ya está restringido a `www.facilisimo.co` y `administrativo.facilisimo.co`.
+  Falta confirmar que la variable de entorno del servicio en ECS no lo pise
+  con `*`.
 - **Dominio propio**: decidido no hacerlo por ahora (ver `DESPLIEGUE_AWS.md`
   § 6bis). Se usa la URL de AWS, que ya trae HTTPS.
 
@@ -638,7 +719,7 @@ Pendientes chicos:
   dónde está el dato y el front lo lleva ahí, que es quien tiene la sesión.
   Solo necesita saber `autenticado` (sí/no).
 - **Sin suite de pruebas automáticas.** Se verifica a mano en la interfaz.
-  Ojo con esto al agregar documentos: los 24 actuales ya compiten por
+  Ojo con esto al agregar documentos: los 25 actuales ya compiten por
   `TOP_K=4`, y el retrieval se degrada solo (así aparecieron los bugs #5, #6
   y #8). Al agregar un `.md`, conviene reprobar a mano las preguntas de los
   temas vecinos.
@@ -666,10 +747,15 @@ Pendientes chicos:
   informativo (§ 8) y un checklist final. Es el documento que se le entrega al
   dev de front.
 - `app/flujos/` — el flujo guiado. `motor.py` es genérico (incluye los
-  helpers compartidos: número aleatorio, agrupado por jornada). Seis recetas:
+  helpers compartidos: número aleatorio, agrupado por jornada). Siete recetas:
   `chance.py`, `astro.py`, `chance_millonario.py`, `doble_play.py`,
-  `baloto.py`, `miloto.py`. Para agregar un producto, copiar la estructura de
-  la receta más parecida.
+  `baloto.py`, `miloto.py`, `betplay.py`. Para agregar un producto, copiar la
+  estructura de la receta más parecida.
+- `app/analitica.py` y `app/categorias.py` — registro de consultas y su
+  clasificación para el panel (sección 10).
+- `scripts/desplegar.sh` — despliegue a producción, `--estado`,
+  `--rollback` y `--conocimiento`.
+- `CLAUDE.md` — reglas cortas del proyecto para Claude Code.
 - `app/tools/loterias_acumulados.py` y `app/tools/numeros_aleatorios.py` —
   las herramientas nuevas que consumen el backend de ventas para el flujo
   guiado (loterías de Chance Millonario/Doble Play, números al azar oficiales
