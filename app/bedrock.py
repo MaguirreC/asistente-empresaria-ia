@@ -314,9 +314,15 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
                         yield ChatEvent("descartar", None)
                     if resultados_redactados:
                         # El modelo eligió qué consultar; el texto es del
-                        # código. La última consulta es la que respondió.
-                        logger.info("Resultado redactado en código (no por el modelo)")
-                        yield ChatEvent("texto", resultados_redactados[-1])
+                        # código. TODAS las consultas, no solo la última: si
+                        # pidió la semana día por día, mostrar solo el último
+                        # día fue exactamente el error que vio un usuario.
+                        logger.info(
+                            "Resultado redactado en código (no por el modelo): %s consultas",
+                            len(resultados_redactados),
+                        )
+                        unicos = list(dict.fromkeys(resultados_redactados))
+                        yield ChatEvent("texto", "\n\n".join(unicos))
                         yield ChatEvent("costo", costo_acumulado)
                         return
                     logger.warning(

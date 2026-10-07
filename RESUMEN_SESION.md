@@ -545,6 +545,23 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     nueva**, agregarla a `_LOTERIAS` para que se responda directo (mientras
     tanto va por el modelo, igual de segura pero con costo).
 
+22. **"Las principales de la última semana" devolvía los sorteos diarios
+    de ayer (07/10/2026, horas después del arreglo #21).** El código no
+    sabía qué son "las principales", así que la pregunta iba al modelo, que
+    consultó bien los 7 días... pero el respaldo de #21 mostraba solo la
+    ÚLTIMA consulta. Arreglo: (a) el respaldo muestra todas las consultas
+    del turno; (b) `resultados_directos` entiende "principales /
+    tradicionales" (las 15 del calendario): sin fecha o "de la semana", el
+    último sorteo de cada una con SU fecha en la línea
+    (`texto_varias_para_usuario`); con un día, las que jugaron ese día; y un
+    seguimiento de esa lista ("y las de ayer?", "las de la semana, no ayer")
+    sigue siendo sobre las principales. "Resultados de la semana" sin decir
+    de cuáles da las principales y ofrece buscar un diario (son ~200
+    sorteos). (c) Tolerancia a errores de escritura en el nombre ("qindio",
+    "medelin", "noceh"), con un margen estricto. **Dato raro de la fuente:**
+    Extra de Colombia aparece un miércoles (30/09), aunque el calendario de
+    `knowledge/` dice sábado — revisar con el negocio.
+
 ## Regla de diseño que atraviesa todo el proyecto
 
 **Si algo se puede calcular en código sin margen de error, no se le deja al

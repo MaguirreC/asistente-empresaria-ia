@@ -15,11 +15,20 @@ Ante la duda (lotería que no está en la tabla, fecha ambigua como "el otro
 sábado"), devuelve None y la pregunta sigue al modelo — que igual tampoco
 redacta el número: ver `bedrock.stream_chat`. Mismo criterio que `router.py`.
 """
+import difflib
 import re
 import unicodedata
 from datetime import datetime
 
-from app.tools.resultados import BOGOTA, _parsear_fecha, buscar, texto_para_usuario
+from app.tools.resultados import (
+    BOGOTA,
+    _coincide,
+    _fecha_legible,
+    _parsear_fecha,
+    buscar,
+    texto_para_usuario,
+    texto_varias_para_usuario,
+)
 
 # Palabra clave que escribe la gente -> cómo se le pide a la fuente. La
 # búsqueda (`resultados._coincide`) exige que todas las palabras de la
@@ -67,6 +76,26 @@ _LOTERIAS: dict[str, str] = {
 # "3" son de la fecha, no del sorteo.
 _VARIANTES = {"dia", "noche", "tarde", "manana", "sol", "luna", "3", "4"}
 
+# Errores de escritura ("qindio", "medelin", "noceh"). Pasó en producción:
+# "que cayo con qindio" no se reconoció y el modelo respondió con una lista de
+# sorteos diarios que no venían al caso. El margen es estricto a propósito —
+# solo palabras de 5 letras o más, y muy parecidas — para no confundir una
+# palabra común con una lotería ("calle" no es "valle").
+_SIMILITUD_MINIMA = 0.85
+_LARGO_MINIMO_TOLERANTE = 5
+_SIMILITUD_MINIMA_VARIANTE = 0.75  # "noceh" -> "noche"
+
+# Las 15 loterías tradicionales (`knowledge/calendario-loterias-tradicionales.md`),
+# en el orden de la semana en que juegan. "Las principales" es como las pide
+# la gente, y no es una lotería: sin esto la pregunta caía al modelo.
+_PRINCIPALES = (
+    "cundinamarca", "tolima", "cruz roja", "huila", "manizales", "meta",
+    "valle", "bogota", "quindio", "medellin", "risaralda", "santander",
+    "boyaca", "cauca", "extra",
+)
+_PIDE_PRINCIPALES = re.compile(r"\b(principales|principal|tradicionales|tradicional)\b")
+_HABLA_DE_SEMANA = re.compile(r"\b(semana|semanal|semanas)\b")
+
 # Palabras que dicen "quiero un resultado".
 _PIDE_RESULTADO = re.compile(
     r"\b(cayo|cayeron|salio|salieron|resultado|resultados|ganador|ganadores|gano|jugo)\b"
@@ -90,13 +119,30 @@ MAX_PALABRAS_SEGUIMIENTO = 8
 # Marca con la que empieza toda respuesta de resultado redactada en código
 # (ver `texto_para_usuario`): así se reconoce en el historial que lo anterior
 # fue un resultado, y de qué lotería.
-_ES_RESULTADO = re.compile(r"^(Resultado|Resultados) del \*\*|no hubo sorteo de|^El más reciente", re.M)
+_ES_RESULTADO = re.compile(
+    r"^(Resultado|Resultados) del \*\*|no hubo sorteo de|^El más reciente|^Últimos resultados",
+    re.M,
+)
+
+TITULO_PRINCIPALES = "Últimos resultados de las loterías principales:"
 
 
 def _normalizar(texto: str) -> str:
     plano = unicodedata.normalize("NFD", (texto or "").lower())
     plano = "".join(c for c in plano if unicodedata.category(c) != "Mn")
     return re.sub(r"[^a-z0-9\s]", " ", plano)
+
+
+_NOMBRES_SIMPLES = [k for k in _LOTERIAS if " " not in k]
+
+
+def _parecida(palabra: str, candidatas, minima: float, largo_minimo: int) -> str | None:
+    """La candidata casi igual a `palabra` (error de escritura), si hay una."""
+    if len(palabra) < largo_minimo:
+        return None
+    largas = [c for c in candidatas if len(c) >= 4]
+    cercanas = difflib.get_close_matches(palabra, largas, n=1, cutoff=minima)
+    return cercanas[0] if cercanas else None
 
 
 def loterias_en(texto: str) -> tuple[list[str], str]:
@@ -115,12 +161,18 @@ def loterias_en(texto: str) -> tuple[list[str], str]:
             clave, largo = dos, 2
         elif palabras[i] in _LOTERIAS:
             clave, largo = palabras[i], 1
+        elif parecida := _parecida(
+            palabras[i], _NOMBRES_SIMPLES, _SIMILITUD_MINIMA, _LARGO_MINIMO_TOLERANTE
+        ):
+            clave, largo = parecida, 1
         else:
             resto.append(palabras[i])
             i += 1
             continue
         consulta = _LOTERIAS[clave]
         siguiente = palabras[i + largo] if i + largo < len(palabras) else None
+        if siguiente is not None and siguiente not in _VARIANTES:
+            siguiente = _parecida(siguiente, _VARIANTES, _SIMILITUD_MINIMA_VARIANTE, 4)
         if siguiente in _VARIANTES:
             consulta = f"{consulta} {siguiente}"
             largo += 1
@@ -145,6 +197,44 @@ def _loterias_de_respuesta(texto: str) -> list[str]:
     return consultas
 
 
+def _principales(resto: str) -> str | None:
+    """Resultados de las 15 loterías principales.
+
+    - Sin fecha, o "de la semana / de la última semana / de la semana
+      pasada": el último sorteo de CADA una, con su fecha. Cada una juega una
+      vez por semana, así que eso es exactamente "la última semana". Pasó en
+      producción: el modelo consultó día por día y el usuario recibió solo
+      los sorteos diarios de ayer.
+    - Con un día concreto ("las principales de ayer", "del sábado"): las que
+      jugaron ese día.
+    """
+    sin_semana = _HABLA_DE_SEMANA.sub(" ", resto)
+    # Si habla de la semana, eso manda: "las de la última semana, no ayer"
+    # trae un "ayer" que es justamente lo que NO quiere.
+    if _HABLA_DE_SEMANA.search(resto) or not _HABLA_DE_FECHA.search(sin_semana):
+        return texto_varias_para_usuario(
+            TITULO_PRINCIPALES, [buscar(c, None) for c in _PRINCIPALES]
+        )
+
+    hoy = datetime.now(BOGOTA)
+    fecha = _parsear_fecha(sin_semana, hoy)
+    if fecha is None:
+        return None  # no se entendió la fecha: que pregunte el modelo
+    del_dia = buscar(None, fecha)
+    if del_dia.estado != "ok":
+        return texto_para_usuario(del_dia)
+    principales = [
+        s for s in del_dia.sorteos
+        if any(_coincide(c, s.get("nombre_loteria", "")) for c in _PRINCIPALES)
+    ]
+    if not principales:
+        return (
+            f"El {_fecha_legible(fecha, hoy)} no jugó ninguna de las loterías "
+            f"principales. Juegan de lunes a sábado; los domingos no hay sorteo."
+        )
+    return texto_para_usuario(del_dia._replace(sorteos=principales))
+
+
 def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     """El resultado pedido, redactado en código. None si no es claro.
 
@@ -166,8 +256,37 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
         and len(pregunta.split()) <= MAX_PALABRAS_SEGUIMIENTO
         and bool(_ES_RESULTADO.search(anterior))
     )
+    # Seguimiento de la lista de las principales con otra fecha o insistiendo
+    # en "la semana": sigue siendo sobre las principales, no sobre cada una
+    # por separado ("y las de ayer?" debe dar las que jugaron ayer, no 15
+    # avisos de "ese día no jugó"). Va antes del corte de abajo porque pasó
+    # con un mensaje más largo que un seguimiento normal: "si sabes que
+    # quiero las de la última semana no ayer?".
+    if (
+        not consultas
+        and TITULO_PRINCIPALES in anterior
+        and (_HABLA_DE_SEMANA.search(plano) or _HABLA_DE_FECHA.search(resto))
+    ):
+        return _principales(resto)
+
     if not pide and not seguimiento:
         return None
+
+    if not consultas and _PIDE_PRINCIPALES.search(plano):
+        return _principales(resto)
+
+    # "Resultados de la semana" sin decir de cuáles: son ~200 sorteos (unos
+    # 28 diarios por 7 días), ilegibles en un chat. Se dan las principales,
+    # que es lo que tiene sentido ver por semana, y se ofrece lo demás.
+    if not consultas and pide and _HABLA_DE_SEMANA.search(plano):
+        principales = _principales(resto)
+        if principales is None:
+            return None
+        return (
+            principales
+            + "\n\nSi buscas un sorteo diario (Chontico, Dorado, Astro…), dime "
+            "cuál y de qué día."
+        )
 
     habla_de_fecha = bool(_HABLA_DE_FECHA.search(resto))
     if not consultas and seguimiento:

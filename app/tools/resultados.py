@@ -498,6 +498,32 @@ def texto_para_usuario(b: Busqueda) -> str:
     return "\n".join(partes)
 
 
+def texto_varias_para_usuario(titulo: str, busquedas: list[Busqueda]) -> str:
+    """Varias loterías, cada una con SU fecha en la misma línea.
+
+    Para "las principales de la última semana": cada una juega un día
+    distinto, así que un solo encabezado de fecha (como `texto_para_usuario`)
+    las mostraría todas como si fueran del mismo día.
+    """
+    hoy = datetime.now(BOGOTA)
+    if all(b.estado == "sin_fuente" for b in busquedas):
+        return f"No pude consultar los resultados en este momento. {ENLACE_RESULTADOS}"
+
+    lineas = []
+    for b in busquedas:
+        if b.estado == "ok":
+            cuando = _fecha_legible(b.encontrada, hoy)
+            lineas.extend(f"- {_linea_usuario(s)} — {cuando}" for s in b.sorteos)
+        elif b.estado == "no_encontrado":
+            lineas.append(
+                f"- {b.loteria.capitalize()}: sin resultado en los últimos "
+                f"{b.dias_consultados} días"
+            )
+        else:
+            lineas.append(f"- {b.loteria.capitalize()}: no se pudo consultar")
+    return f"{titulo}\n" + "\n".join(lineas)
+
+
 # --- Redacción para el MODELO (herramienta) --------------------------------
 
 def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> str:
