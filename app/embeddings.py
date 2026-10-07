@@ -93,9 +93,17 @@ def _similitud(a: list[float], b: list[float]) -> float:
 
 
 def _normalizar(texto: str) -> str:
-    """Minúsculas y sin tildes, para comparar términos de forma estable."""
+    """Minúsculas y sin tildes, para comparar términos de forma estable.
+
+    La ñ se conserva: sin ella "uña" (la modalidad del chance) quedaba como
+    "una", que es palabra vacía, y "¿qué es la uña?" no encontraba
+    `chance-tradicional.md`.
+    """
     plano = unicodedata.normalize("NFD", texto.lower())
-    return "".join(c for c in plano if unicodedata.category(c) != "Mn")
+    sin_tildes = "".join(
+        c for c in plano if unicodedata.category(c) != "Mn" or c == "̃"
+    )
+    return unicodedata.normalize("NFC", sin_tildes)
 
 
 def _titulo(documento: str) -> str:
@@ -108,7 +116,7 @@ def _puntaje_lexico(consulta: str, documento: str) -> float:
     """Cuánto pesan las palabras clave de la consulta que aparecen tal cual en
     el documento — con más peso si aparecen en el título que en el cuerpo."""
     palabras = {
-        p for p in re.findall(r"[a-z0-9]+", _normalizar(consulta))
+        p for p in re.findall(r"[a-z0-9ñ]+", _normalizar(consulta))
         if len(p) > 2 and p not in _STOPWORDS
     }
     if not palabras:

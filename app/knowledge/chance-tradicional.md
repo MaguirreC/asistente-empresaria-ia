@@ -1,4 +1,4 @@
-# Chance tradicional
+# Chance tradicional: modalidades Uña, Pata, Directo y Combinado
 
 El juego de suerte y azar más antiguo del país. En Colombia solo lo pueden
 comercializar las empresas autorizadas por el Estado en cada departamento.

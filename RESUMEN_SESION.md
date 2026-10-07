@@ -568,6 +568,36 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     seguimiento "y del dorado?" tras esa lista sigue siendo por semana.
     "Hace una semana" sigue siendo un día puntual.
 
+23. **"¿Gané?" no se respondía (07/10/2026).** "Puedes revisar si cayó el
+    5898 en Boyacá, quiero saber si gané" recibía el resultado sin
+    compararlo, y "¿entonces no gané?" el mismo resultado otra vez (el
+    modelo contestaba y el respaldo de #21 reemplazaba su texto). Además el
+    "5898" se tomaba por parte de una fecha y la pregunta se iba al modelo.
+    Arreglo, en código (`resultados.coincidencias_chance` /
+    `texto_comparacion`): se separa el número jugado de la pregunta y se
+    compara con el ganador según las reglas de `chance-tradicional.md`
+    (4 cifras → Directo 4 y Combinado 4; 3 → Directo 3 y Combinado 3;
+    2 → Pata; 1 → Uña). **Nunca dice "ganaste" ni "perdiste"**, solo si
+    coincide en cada modalidad: el asistente no sabe cómo jugó, y un billete
+    de lotería tiene premios menores según un plan que no tenemos — eso se
+    aclara en el cierre. "¿Gané?" sin número pide el número; el número solo
+    después de un resultado se compara con ese resultado. **Si el negocio
+    cambia una regla del chance, cambiarla en `coincidencias_chance` también.**
+    De paso: "con 4 cifras", "500 pesos" o "4.500 veces" ya no se toman por
+    número jugado ni por fecha, y una pregunta de "cuánto paga / cuesta /
+    cómo cobro" tras un resultado ya no se trata como seguimiento.
+
+24. **"¿Cómo funciona el combinado?" y "¿qué es la uña?" no encontraban
+    `chance-tradicional.md`.** Dos causas: (a) el título no nombraba las
+    modalidades, y el título pesa el doble que el cuerpo en el puntaje
+    léxico (mismo arreglo que #8: el título ahora es "Chance tradicional:
+    modalidades Uña, Pata, Directo y Combinado"); (b) al quitar tildes,
+    "uña" quedaba como "una", que es palabra vacía — `embeddings._normalizar`
+    ahora conserva la ñ. Se comparó el retrieval antes/después en ~20
+    preguntas de temas vecinos (Astro, Baloto, paquetes, registro…): solo
+    cambiaron las que estaban mal. "que es la una" escrito sin ñ sigue sin
+    encontrarlo: es indistinguible de la palabra "una".
+
 ## Regla de diseño que atraviesa todo el proyecto
 
 **Si algo se puede calcular en código sin margen de error, no se le deja al

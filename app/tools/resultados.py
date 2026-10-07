@@ -551,6 +551,93 @@ def texto_varias_para_usuario(titulo: str, busquedas: list[Busqueda]) -> str:
     return f"{titulo}\n" + "\n".join(lineas)
 
 
+# --- ¿Gané? -----------------------------------------------------------------
+# Comparar el número del usuario con el ganador es una cuenta exacta: se hace
+# aquí, nunca el modelo. Las reglas son las de `knowledge/chance-tradicional.md`
+# (tabla "Modalidades y premios") — si el negocio cambia una regla allá, hay
+# que cambiarla aquí también. Qué modalidades aplican depende de cuántas
+# cifras jugó: con 4 cifras se juega Directo 4 o Combinado 4, con 3 cifras
+# Directo 3 o Combinado 3, con 2 Pata y con 1 Uña.
+#
+# A propósito NO dice "ganaste" ni "perdiste": solo si coincide o no en cada
+# modalidad. El usuario sabe cómo jugó; el asistente no. Y un billete de
+# lotería tiene premios menores según el plan de cada lotería, que no
+# tenemos: ahí no se puede afirmar que no ganó.
+
+
+def coincidencias_chance(jugado: str, ganador: str) -> list[tuple[str, bool]] | None:
+    """[(modalidad, coincide)] para el número jugado. None si no aplica (el
+    ganador no es de 4 cifras, como Pick 3, o el jugado no es de 1 a 4)."""
+    if not (jugado.isdigit() and ganador.isdigit() and len(ganador) == 4):
+        return None
+    if len(jugado) == 4:
+        return [
+            ("Directo 4 (las 4 cifras en orden)", jugado == ganador),
+            ("Combinado 4 (las 4 cifras en cualquier orden)", sorted(jugado) == sorted(ganador)),
+        ]
+    if len(jugado) == 3:
+        return [
+            ("Directo 3 (las 3 últimas cifras en orden)", jugado == ganador[-3:]),
+            (
+                "Combinado 3 (las 3 últimas cifras en cualquier orden)",
+                sorted(jugado) == sorted(ganador[-3:]),
+            ),
+        ]
+    if len(jugado) == 2:
+        return [("Pata (las 2 últimas cifras en orden)", jugado == ganador[-2:])]
+    if len(jugado) == 1:
+        return [("Uña (la última cifra)", jugado == ganador[-1])]
+    return None
+
+
+def texto_comparacion(jugado: str, busquedas: list[Busqueda]) -> str | None:
+    """Compara el número del usuario con los resultados ya mostrados, y
+    cierra con UNA sola conclusión. None si no hay ningún resultado."""
+    hoy = datetime.now(BOGOTA)
+    partes = []
+    alguna = False
+    sorteos = [
+        (s, _fecha_legible(b.encontrada, hoy))
+        for b in busquedas if b.estado == "ok"
+        for s in b.sorteos
+    ]
+    if not sorteos:
+        return None
+    for s, cuando in sorteos:
+        nombre = s.get("nombre_loteria") or "Sin nombre"
+        ganador = (s.get("numero_ganador") or "").strip()
+        modalidades = coincidencias_chance(jugado, ganador)
+        if modalidades is None:
+            partes.append(
+                f"Con **{nombre}** no puedo compararlo automáticamente: ese sorteo "
+                f"no es de 4 cifras o tu número no es de chance."
+            )
+            continue
+        lineas = "\n".join(
+            f"- {m}: {'✅ **coincide**' if c else 'no coincide'}" for m, c in modalidades
+        )
+        alguna = alguna or any(c for _, c in modalidades)
+        partes.append(
+            f"Comparé tu número **{jugado}** con **{nombre}** del {cuando}, que "
+            f"fue **{ganador}**:\n{lineas}"
+        )
+
+    if alguna:
+        cierre = (
+            "Si lo jugaste en chance, en esa lotería y con la modalidad que "
+            "coincide, **tiene premio**. Revisa en tu colilla la modalidad y la "
+            "lotería que jugaste; el premio se cobra en un punto de venta."
+        )
+    else:
+        cierre = (
+            "Si lo jugaste en chance, con esas reglas no tuvo premio. Si es un "
+            "billete de lotería, el premio mayor pide número y serie, y hay "
+            "premios menores según el plan de premios de cada lotería: "
+            f"revísalo en el apartado de Resultados de la página."
+        )
+    return "\n\n".join(partes + [cierre])
+
+
 # --- Redacción para el MODELO (herramienta) --------------------------------
 
 def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> str:
