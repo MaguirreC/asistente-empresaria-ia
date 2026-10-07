@@ -509,6 +509,42 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     substring (`elegir_de`), revisar que ninguna sea substring de otra ni
     comparta palabras completas con las demás.
 
+21. **El modelo inventó seis números ganadores seguidos (producción,
+    06/10/2026).** Preguntaron por Boyacá en turnos de seguimiento ("y el
+    sábado?", "el sábado pasado", "de octubre el 3") y en ninguno llamó a
+    `resultados_loteria` (`stop=end_turn` en el log): copió el formato de la
+    respuesta anterior y puso número, serie y fecha a su antojo, incluso
+    "sábado 30/09/2026", que era miércoles. Para el 03/10 dijo 5043 serie
+    019; el real era **7394 serie 060**. El system prompt ya lo prohibía con
+    mayúsculas: no alcanzó. Un primer arreglo (verificar que cada número de
+    la respuesta apareciera en la salida de la herramienta) tampoco bastaba:
+    en pruebas el modelo trajo un número real... de Tolima, cuando se
+    hablaba de Boyacá. **Arreglo final: el modelo ya no redacta resultados.**
+    - `app/resultados_directos.py` responde en código la mayoría de las
+      preguntas: reconoce la lotería por palabra clave (`_LOTERIAS`), o la
+      toma de la respuesta anterior en un seguimiento ("y el sábado?"), e
+      interpreta la fecha con el parser de la herramienta. Cero tokens.
+    - Si el código no está seguro (lotería fuera de la tabla, fecha ambigua
+      como "el otro sábado"), va al modelo, que solo decide QUÉ consultar: si
+      su respuesta da un resultado, se descarta y se entrega la redacción en
+      código de su última consulta a `resultados_loteria`. Si dio un resultado
+      sin consultar, se repite con `tool_choice` obligatorio; si ni así,
+      "no pude verificar ese resultado".
+    - La redacción es una sola, `resultados.texto_para_usuario`: lotería con
+      el nombre oficial de la fuente, fecha con el día de la semana calculado,
+      número y serie tal cual. Si ese día no hubo sorteo, lo dice y da el
+      anterior; si la fecha no ha llegado, lo dice.
+    - Los turnos de resultados no se transmiten en vivo, para que nunca se
+      alcance a ver el texto del modelo antes de reemplazarlo.
+    Verificado comparando cada respuesta contra la API de resultados
+    consultada aparte: 0 diferencias en ~40 preguntas (directas, seguimientos,
+    fechas con barra, futuras, días sin sorteo, y por el camino del modelo).
+    **Lección:** para datos que pueden hacer daño (premios), ni una
+    instrucción al modelo ni verificar su texto son garantía: la garantía es
+    que el texto lo escriba el código. **Si la fuente agrega una lotería
+    nueva**, agregarla a `_LOTERIAS` para que se responda directo (mientras
+    tanto va por el modelo, igual de segura pero con costo).
+
 ## Regla de diseño que atraviesa todo el proyecto
 
 **Si algo se puede calcular en código sin margen de error, no se le deja al

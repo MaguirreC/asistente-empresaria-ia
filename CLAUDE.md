@@ -38,7 +38,11 @@ credenciales de AWS con acceso a Bedrock (Claude + Titan Embeddings).
 5. **Ante la duda, el router deja pasar al modelo**, y `categorias.py`
    clasifica como `otro`. Nunca se responde con un texto enlatado
    arriesgado.
-6. **El asistente nunca compra ni ve datos privados.** No recibe el token de
+6. **El modelo nunca redacta un resultado de lotería** (bug #21). Lo
+   escribe `resultados.texto_para_usuario` con el dato de la fuente, por la
+   vía directa (`resultados_directos.py`) o reemplazando el texto del modelo
+   (`bedrock.stream_chat`). No relajar esto.
+7. **El asistente nunca compra ni ve datos privados.** No recibe el token de
    sesión, solo `autenticado`. Para el saldo o el historial, lleva al usuario
    a la pantalla correspondiente.
 

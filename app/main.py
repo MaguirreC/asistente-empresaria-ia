@@ -20,7 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from app import analitica, flujos
+from app import analitica, flujos, resultados_directos
 from app.bedrock import BedrockError, stream_chat
 from app.config import settings
 from app.embeddings import documentos_de_la_ultima_consulta, precalentar
@@ -673,10 +673,19 @@ def chat(request: ChatRequest):
 
             # Luego se intenta resolver en código. Un saludo o una consulta de
             # horarios no necesitan al modelo, y así no cuestan tokens.
+            #
+            # Los resultados de lotería también: si el código entiende qué
+            # lotería y qué fecha, responde él con el dato de la fuente. Un
+            # número ganador es lo último que se le deja redactar al modelo
+            # (bug #21 en RESUMEN_SESION.md).
             respuesta_directa = (
                 resolver_accion(accion, modulo, request.autenticado)
                 if accion
                 else resolver_texto(texto_usuario, request.autenticado)
+                or resultados_directos.responder(
+                    texto_usuario,
+                    [m.content for m in request.messages[:-1] if m.role == "assistant"][-3:],
+                )
             )
             if respuesta_directa is not None:
                 logger.info(

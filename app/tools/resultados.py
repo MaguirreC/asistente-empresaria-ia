@@ -28,6 +28,7 @@ import re
 import time
 import unicodedata
 from datetime import datetime, timedelta
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -215,6 +216,59 @@ _DIAS_SEMANA = {
 }
 
 
+_MESES = {
+    "enero": 1, "febrero": 2, "marzo": 3, "abril": 4, "mayo": 5, "junio": 6,
+    "julio": 7, "agosto": 8, "septiembre": 9, "setiembre": 9, "octubre": 10,
+    "noviembre": 11, "diciembre": 12,
+}
+
+# "hace 3 días", "hace una semana", "la semana pasada"
+_HACE = re.compile(r"\bhace\s+(\d+|un|una|dos|tres)\s+(dia|dias|semana|semanas)\b")
+_CANTIDADES = {"un": 1, "una": 1, "dos": 2, "tres": 3}
+
+
+def _fecha_con_dia_del_mes(texto: str, hoy: datetime) -> datetime | None:
+    """'el 3 de octubre', 'octubre 3', 'el sábado 3', 'el 3'.
+
+    Así lo dice la gente, y antes no se entendía: el modelo terminaba
+    inventando la fecha ("el sábado 3" -> 03/08/2026). Sin mes, es el día 3
+    más reciente que ya pasó; con mes y sin año, el de este año salvo que
+    caiga en el futuro (igual que `_parsear_fecha` con dd-mm). Si además
+    nombró el día de la semana, se ignora: el número manda, y la herramienta
+    responde con el día de la semana real calculado.
+    """
+    plano = _normalizar(texto)
+    numeros = re.findall(r"\b(\d{1,2})\b", plano)
+    if len(numeros) != 1:
+        return None
+    dia = int(numeros[0])
+    meses = [_MESES[p] for p in re.findall(r"[a-z]+", plano) if p in _MESES]
+    if len(meses) > 1 or not 1 <= dia <= 31:
+        return None
+
+    if meses:
+        try:
+            return _anio_probable(hoy.replace(month=meses[0], day=dia), hoy)
+        except ValueError:
+            return None  # 31 de un mes que no lo tiene
+    else:
+        # Este mes, o hacia atrás hasta encontrar un mes que tenga ese día.
+        candidatos = []
+        anio, mes = hoy.year, hoy.month
+        for _ in range(3):
+            candidatos.append((anio, mes))
+            anio, mes = (anio, mes - 1) if mes > 1 else (anio - 1, 12)
+
+    for anio, mes in candidatos:
+        try:
+            fecha = hoy.replace(year=anio, month=mes, day=dia)
+        except ValueError:
+            continue  # 31 de un mes que no lo tiene
+        if fecha.date() <= hoy.date():
+            return fecha
+    return None
+
+
 def _fecha_relativa(texto: str, hoy: datetime) -> datetime | None:
     """'hoy', 'ayer', 'anteayer' o un día de la semana ('el viernes', 'el
     viernes pasado'), resueltos contra la fecha de hoy en Bogotá.
@@ -240,6 +294,17 @@ def _fecha_relativa(texto: str, hoy: datetime) -> datetime | None:
     if "hoy" in palabras:
         return hoy
 
+    plano = _normalizar(texto)
+    hace = _HACE.search(plano)
+    if hace:
+        cantidad = hace.group(1)
+        n = int(cantidad) if cantidad.isdigit() else _CANTIDADES[cantidad]
+        return hoy - timedelta(days=n * (7 if hace.group(2).startswith("semana") else 1))
+    if "semana" in palabras and ("pasada" in palabras or "anterior" in palabras) and not any(
+        p in _DIAS_SEMANA for p in palabras
+    ):
+        return hoy - timedelta(days=7)
+
     dias = {_DIAS_SEMANA[p] for p in palabras if p in _DIAS_SEMANA}
     if len(dias) != 1:
         return None
@@ -263,9 +328,6 @@ def _parsear_fecha(texto: str | None, hoy: datetime) -> datetime | None:
     """
     if not texto:
         return hoy
-    relativa = _fecha_relativa(texto, hoy)
-    if relativa is not None:
-        return relativa
     limpio = texto.strip().replace("/", "-")
     for formato in ("%d-%m-%Y", "%Y-%m-%d"):
         try:
@@ -275,45 +337,65 @@ def _parsear_fecha(texto: str | None, hoy: datetime) -> datetime | None:
     try:
         sin_anio = datetime.strptime(limpio, "%d-%m")
     except ValueError:
-        return None
-    candidata = sin_anio.replace(year=hoy.year, tzinfo=BOGOTA)
-    if candidata.date() > hoy.date():
-        candidata = candidata.replace(year=hoy.year - 1)
+        # En palabras. El día del mes va ANTES que el día de la semana: en
+        # "el sábado 3" lo que identifica la fecha es el 3. Salvo "hace 3
+        # días", donde el número es una cantidad y no un día del mes.
+        if _HACE.search(_normalizar(texto)):
+            return _fecha_relativa(texto, hoy)
+        return _fecha_con_dia_del_mes(texto, hoy) or _fecha_relativa(texto, hoy)
+    return _anio_probable(sin_anio.replace(year=hoy.year, tzinfo=BOGOTA), hoy)
+
+
+# Una fecha sin año que cae hasta este tanto en el futuro es de ESTE año (y
+# todavía no se ha jugado): "el 20 de octubre" dicho el 7 de octubre no es
+# el de hace un año. Más lejos, es del año pasado: "el 25 de diciembre"
+# dicho en enero es la Navidad que ya pasó.
+DIAS_FUTURO_MISMO_ANIO = 60
+
+
+def _anio_probable(candidata: datetime, hoy: datetime) -> datetime:
+    if (candidata.date() - hoy.date()).days > DIAS_FUTURO_MISMO_ANIO:
+        return candidata.replace(year=hoy.year - 1)
     return candidata
 
 
-def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> str:
-    """Resultado de una lotería, o todos los de una fecha si no se nombra ninguna.
 
-    `fecha` es opcional; si no viene, se busca desde hoy hacia atrás.
+class Busqueda(NamedTuple):
+    """Lo que se encontró, sin redactar: lo usan las dos redacciones de abajo.
+
+    `estado`:
+      - "ok"            -> `sorteos` trae el resultado, del día `encontrada`.
+      - "no_encontrado" -> se revisó la fuente y esa lotería no aparece.
+      - "sin_fuente"    -> no se pudo consultar la fuente.
+      - "futura"        -> pidió una fecha que todavía no llega.
+    """
+    estado: str
+    loteria: str | None
+    pedida: datetime | None   # la fecha que pidió el usuario, si dijo una
+    encontrada: datetime | None
+    sorteos: list[dict]
+    dias_consultados: int = 0
+
+
+def buscar(loteria: str | None, fecha: datetime | None) -> Busqueda:
+    """Busca en la fuente. `fecha` None = el sorteo más reciente.
+
+    Con lotería, retrocede día a día desde la fecha hasta encontrarla (ver
+    docstring del módulo). Sin lotería, todos los sorteos de esa fecha.
     """
     hoy = datetime.now(BOGOTA)
-    inicio = _parsear_fecha(fecha, hoy)
-    if inicio is None:
-        return (
-            f"No entendí la fecha '{fecha}'. Pídele al usuario que la diga como "
-            f"día/mes/año."
-        )
+    inicio = fecha or hoy
+    if inicio.date() > hoy.date():
+        return Busqueda("futura", loteria, fecha, None, [])
 
-    # Sin lotería concreta: los resultados de esa fecha, tal cual.
     if not loteria or not _palabras(loteria):
         try:
             sorteos = _sorteos_de(inicio.strftime("%d-%m-%Y"), inicio.date() == hoy.date())
         except _SinDatos:
-            return (
-                "No se pudieron consultar los resultados en este momento. Dile al "
-                "usuario que los revise en el apartado de Resultados de la página."
-            )
-        if not sorteos:
-            return f"No hay resultados publicados para el {_fecha_legible(inicio, hoy)}."
-        return (
-            f"Resultados del {_fecha_legible(inicio, hoy)} "
-            f"({len(sorteos)} sorteos). Ya están completos y verificados: "
-            f"repítelos tal cual, no cambies ningún número.\n"
-            + "\n".join(_premio(s) for s in sorteos)
-        )
+            return Busqueda("sin_fuente", None, fecha, None, [])
+        estado = "ok" if sorteos else "no_encontrado"
+        return Busqueda(estado, None, fecha, inicio, sorteos, 1)
 
-    # Con lotería: se retrocede hasta encontrarla.
     # Se cuentan los días que SÍ se pudieron consultar: que falle uno (el día
     # en curso suele no tener resultados todavía) no debe hacernos decir "no
     # se pudo consultar" cuando en realidad revisamos la semana entera y esa
@@ -326,34 +408,146 @@ def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> 
         except _SinDatos:
             continue
         dias_consultados += 1
-
         encontrados = [s for s in sorteos if _coincide(loteria, s.get("nombre_loteria", ""))]
         if encontrados:
             logger.info(
                 "Resultado de %r encontrado en %s (%s días atrás)",
                 loteria, dia.strftime("%d-%m-%Y"), atras,
             )
-            return (
-                f"Último resultado de '{loteria}' — {_fecha_legible(dia, hoy)}.\n"
-                f"Este es el sorteo más reciente de esa lotería. El número y la "
-                f"fecha ya están verificados: repítelos tal cual, no los cambies "
-                f"ni deduzcas el día de la semana por tu cuenta.\n"
-                f"OBLIGATORIO: dile al usuario DE QUÉ FECHA es este resultado. Un "
-                f"número sin fecha no le sirve, porque no sabe a qué sorteo "
-                f"corresponde.\n"
-                + "\n".join(_premio(s) for s in encontrados)
-            )
+            return Busqueda("ok", loteria, fecha, dia, encontrados, dias_consultados)
 
     if dias_consultados == 0:
+        return Busqueda("sin_fuente", loteria, fecha, None, [])
+    return Busqueda("no_encontrado", loteria, fecha, None, [], dias_consultados)
+
+
+def _otro_dia(b: Busqueda) -> bool:
+    """Pidió una fecha concreta y lo encontrado es de un día anterior."""
+    return (
+        b.pedida is not None
+        and b.encontrada is not None
+        and b.encontrada.date() != b.pedida.date()
+    )
+
+
+# --- Redacción para el USUARIO ---------------------------------------------
+# Esto es lo que ve el usuario cuando se le da un resultado, salga por la vía
+# directa (`app/resultados_directos.py`) o por el modelo (que solo decide qué
+# consultar: su texto se reemplaza por este, ver `bedrock.stream_chat`). Un
+# premio es lo último que se le puede dejar redactar al modelo: la lotería, la
+# fecha, el número y la serie salen tal cual de la fuente, en un solo lugar.
+
+ENLACE_RESULTADOS = "Puedes verlo también en el apartado de Resultados de la página."
+
+
+def _linea_usuario(sorteo: dict) -> str:
+    nombre = sorteo.get("nombre_loteria") or "Sin nombre"
+    numero = sorteo.get("numero_ganador") or "no informado"
+    serie = (sorteo.get("serie") or "").strip()
+    if "astro" in _normalizar(nombre):
+        extra = f", signo **{serie}**" if serie and serie != "*" else ""
+    elif serie and serie != "*":
+        extra = f", serie **{serie}**"
+    else:
+        extra = ""
+    return f"**{nombre}**: **{numero}**{extra}"
+
+
+def texto_para_usuario(b: Busqueda) -> str:
+    """El resultado redactado para el usuario. Sin modelo de por medio."""
+    hoy = datetime.now(BOGOTA)
+    nombre = f"'{b.loteria}'" if b.loteria else "esa fecha"
+
+    if b.estado == "futura":
         return (
-            "No se pudieron consultar los resultados en este momento. Dile al "
-            "usuario que los revise en el apartado de Resultados de la página."
+            f"El {_fecha_legible(b.pedida, hoy)} todavía no ha llegado, así que no "
+            f"hay resultado."
+        )
+    if b.estado == "sin_fuente":
+        return f"No pude consultar los resultados en este momento. {ENLACE_RESULTADOS}"
+    if b.estado == "no_encontrado":
+        if b.loteria is None:
+            return (
+                f"Todavía no hay resultados publicados para el "
+                f"{_fecha_legible(b.pedida or hoy, hoy)}. {ENLACE_RESULTADOS}"
+            )
+        desde = f" antes del {_fecha_legible(b.pedida, hoy)}" if b.pedida else ""
+        return (
+            f"No encontré resultados de {nombre} en los {b.dias_consultados} días"
+            f"{desde} que revisé. {ENLACE_RESULTADOS}"
         )
 
-    return (
-        f"No se encontró ningún resultado de '{loteria}' en los últimos "
-        f"{dias_consultados} días consultados. Puede que el nombre no sea exacto o que esa "
-        f"lotería no haya sorteado en ese periodo. NO inventes un número: dile al "
-        f"usuario que no encontraste ese resultado y ofrécele consultar el "
-        f"apartado de Resultados de la página."
+    cuando = _fecha_legible(b.encontrada, hoy)
+    partes = []
+    if _otro_dia(b):
+        oficial = " y ".join(dict.fromkeys(s.get("nombre_loteria", "") for s in b.sorteos))
+        partes.append(
+            f"El {_fecha_legible(b.pedida, hoy)} no hubo sorteo de **{oficial}**. "
+            f"El más reciente antes de esa fecha fue el del **{cuando}**:"
+        )
+    elif b.loteria is None:
+        partes.append(f"Resultados del **{cuando}**:")
+    else:
+        partes.append(f"Resultado del **{cuando}**:")
+
+    lineas = [_linea_usuario(s) for s in b.sorteos]
+    if len(lineas) == 1:
+        partes.append(lineas[0])
+    else:
+        partes.append("\n".join(f"- {l}" for l in lineas))
+    return "\n".join(partes)
+
+
+# --- Redacción para el MODELO (herramienta) --------------------------------
+
+def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> str:
+    """Resultado de una lotería, o todos los de una fecha si no se nombra ninguna.
+
+    Es la herramienta del modelo. `fecha` es opcional; si no viene, se busca
+    desde hoy hacia atrás.
+    """
+    hoy = datetime.now(BOGOTA)
+    inicio = _parsear_fecha(fecha, hoy) if fecha else None
+    if fecha and inicio is None:
+        return (
+            f"No entendí la fecha '{fecha}'. Pídele al usuario que la diga como "
+            f"día/mes/año."
+        )
+
+    b = buscar(loteria, inicio)
+    if b.estado != "ok":
+        return (
+            texto_para_usuario(b)
+            + " NO inventes un número: repítele esto al usuario."
+        )
+
+    aviso = (
+        f"ATENCIÓN: el {_fecha_legible(b.pedida, hoy)}, que es la fecha que "
+        f"pidió el usuario, NO hubo resultado de '{loteria}'. Lo que sigue "
+        f"es el sorteo ANTERIOR más cercano.\n"
+        if _otro_dia(b)
+        else ""
     )
+    titulo = (
+        f"Resultados del {_fecha_legible(b.encontrada, hoy)} ({len(b.sorteos)} sorteos)."
+        if not loteria
+        else f"Último resultado de '{loteria}' — {_fecha_legible(b.encontrada, hoy)}."
+    )
+    return (
+        aviso + titulo + "\n"
+        "El número y la fecha ya están verificados: repítelos tal cual.\n"
+        + "\n".join(_premio(s) for s in b.sorteos)
+    )
+
+
+def texto_de_herramienta_para_usuario(
+    loteria: str | None = None, fecha: str | None = None
+) -> str | None:
+    """Lo mismo que consultó el modelo con la herramienta, redactado para el
+    usuario. None si la fecha que mandó no se entiende (ahí el modelo tiene
+    que preguntarle al usuario, no hay nada que mostrar)."""
+    hoy = datetime.now(BOGOTA)
+    inicio = _parsear_fecha(fecha, hoy) if fecha else None
+    if fecha and inicio is None:
+        return None
+    return texto_para_usuario(buscar(loteria, inicio))

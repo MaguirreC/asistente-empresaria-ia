@@ -76,11 +76,15 @@ TOOL_DEFINITIONS = [
                         "'el 11 de agosto', 'el 25 de diciembre'), manda SOLO "
                         "dd-mm — NUNCA inventes ni deduzcas el año tú mismo, "
                         "el sistema lo resuelve solo con el año correcto. "
-                        "Si la dijo en forma relativa ('hoy', 'ayer', "
-                        "'anteayer', 'el viernes', 'el viernes pasado'), "
-                        "mándala TAL CUAL, en palabras: el sistema calcula la "
-                        "fecha. Nunca la conviertas tú ni le pidas al usuario "
-                        "la fecha exacta."
+                        "Si la dijo en palabras ('hoy', 'ayer', 'anteayer', "
+                        "'el viernes', 'el sábado pasado', 'el sábado 3', "
+                        "'3 de octubre', 'hace una semana'), mándala TAL "
+                        "CUAL: el sistema calcula la fecha. Nunca la "
+                        "conviertas tú ni le pidas al usuario la fecha exacta. "
+                        "En un seguimiento ('y el sábado?', 'de octubre el 3') "
+                        "es la misma lotería de la que se venía hablando: "
+                        "vuelve a llamar esta herramienta, nunca repitas ni "
+                        "adaptes un resultado anterior."
                     ),
                 },
             },

@@ -10,18 +10,31 @@ from typing import Iterator, List, Literal, NamedTuple
 import anthropic
 from anthropic import AnthropicBedrockMantle
 
+from app import verificacion
 from app.config import settings
 from app.embeddings import documentos_relevantes
 from app.pricing import calcular_costo_usd
 from app.prompts.system import SYSTEM_PROMPT
 from app.schemas import Message
+from app.resultados_directos import loterias_en
 from app.tools import TOOL_DEFINITIONS, etiqueta_progreso, execute_tool
+from app.tools.resultados import texto_de_herramienta_para_usuario
 
 logger = logging.getLogger(__name__)
 
 # Tope de vueltas del ciclo consulta -> herramienta -> respuesta. Evita que un
 # modelo confundido quede pidiendo herramientas indefinidamente.
 MAX_ITERACIONES_HERRAMIENTAS = 5
+
+# Lo que se responde si, aun obligándolo a consultar la herramienta, el modelo
+# sigue dando un número de resultado que no salió de ella. Mejor no dar el
+# dato que dar uno falso: alguien puede creer que ganó (o que perdió).
+MENSAJE_RESULTADO_NO_VERIFICADO = (
+    "No pude verificar ese resultado en este momento. Puedes consultarlo en "
+    "el apartado de Resultados de la página."
+)
+
+_FORZAR_RESULTADOS = {"type": "tool", "name": "resultados_loteria"}
 
 
 class BedrockError(RuntimeError):
@@ -215,13 +228,36 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
     sumando las llamadas al modelo que hicieron falta (una consulta con
     herramienta implica dos: la que pide el dato y la que ya responde con él)
     y el retrieval del conocimiento relevante.
+
+    **El modelo no redacta resultados de sorteo** (bug #21). Solo decide qué
+    consultar. Si su respuesta final da un resultado (`verificacion`), se
+    descarta y en su lugar se entrega la redacción hecha en código
+    (`resultados.texto_para_usuario`) de la última consulta que hizo a
+    `resultados_loteria` en este turno. Si dio un resultado SIN consultar,
+    se repite la llamada obligándolo a consultar; y si ni así, se responde
+    que no se pudo verificar. Cuando el turno pinta a resultado, además, no
+    se transmite en vivo: el usuario nunca alcanza a ver el texto del modelo.
     """
     conocimiento = documentos_relevantes(_texto_para_retrieval(messages, modulo))
     conversacion = _to_api_messages(messages, modulo, conocimiento)
     costo_acumulado = 0.0
 
+    pregunta = messages[-1].content
+    recientes = [m.content for m in messages[:-1] if m.role == "assistant"][-3:]
+    habla_de_loteria = bool(loterias_en(pregunta)[0])
+    en_vivo = not (
+        habla_de_loteria or verificacion.es_consulta_de_resultados(pregunta, recientes)
+    )
+    # Cada consulta a `resultados_loteria` de este turno, ya redactada para el
+    # usuario: si el modelo termina dando un resultado, se entrega esto.
+    resultados_redactados: list[str] = []
+    forzar_resultados = False
+    ya_se_forzo = False
+
     try:
         for _ in range(MAX_ITERACIONES_HERRAMIENTAS):
+            extra = {"tool_choice": _FORZAR_RESULTADOS} if forzar_resultados else {}
+            forzar_resultados = False
             # Sin `temperature` a propósito: los modelos nuevos rechazan los
             # parámetros de muestreo. El tono se controla desde el system prompt.
             with _client().messages.stream(
@@ -230,13 +266,15 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
                 system=_bloque_system(),
                 tools=TOOL_DEFINITIONS,
                 messages=conversacion,
+                **extra,
             ) as stream:
-                # Se emite sobre la marcha, no se acumula: es lo que hace que
-                # el usuario vea la respuesta escribiéndose.
+                # En vivo se emite sobre la marcha, no se acumula: es lo que
+                # hace que el usuario vea la respuesta escribiéndose.
                 emitio_texto = False
                 for fragmento in stream.text_stream:
-                    emitio_texto = True
-                    yield ChatEvent("texto", fragmento)
+                    if en_vivo:
+                        emitio_texto = True
+                        yield ChatEvent("texto", fragmento)
                 respuesta = stream.get_final_message()
 
             uso = respuesta.usage
@@ -259,7 +297,45 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
             )
 
             if respuesta.stop_reason != "tool_use":
-                # Era la respuesta final: ya se emitió entera mientras llegaba.
+                texto_final = "".join(
+                    b.text for b in respuesta.content if b.type == "text"
+                )
+                # ¿Está dando un resultado? Se mira solo si viene al caso
+                # (consultó resultados, el turno es de resultados o nombra una
+                # lotería): una explicación de premios con un número de
+                # ejemplo no debe disparar esto.
+                da_resultado = verificacion.da_un_resultado(texto_final) and (
+                    bool(resultados_redactados)
+                    or not en_vivo
+                    or bool(loterias_en(texto_final)[0])
+                )
+                if da_resultado:
+                    if emitio_texto:
+                        yield ChatEvent("descartar", None)
+                    if resultados_redactados:
+                        # El modelo eligió qué consultar; el texto es del
+                        # código. La última consulta es la que respondió.
+                        logger.info("Resultado redactado en código (no por el modelo)")
+                        yield ChatEvent("texto", resultados_redactados[-1])
+                        yield ChatEvent("costo", costo_acumulado)
+                        return
+                    logger.warning(
+                        "El modelo dio un resultado SIN consultar la herramienta: %s",
+                        "se responde que no se pudo verificar" if ya_se_forzo
+                        else "se repite obligando a consultar resultados_loteria",
+                    )
+                    if not ya_se_forzo:
+                        ya_se_forzo = forzar_resultados = True
+                        yield ChatEvent("herramienta", etiqueta_progreso("resultados_loteria"))
+                        continue
+                    yield ChatEvent("texto", MENSAJE_RESULTADO_NO_VERIFICADO)
+                    yield ChatEvent("costo", costo_acumulado)
+                    return
+
+                # Respuesta final sin resultados. En vivo ya se emitió
+                # mientras llegaba; si no, se entrega ahora, entera.
+                if not en_vivo:
+                    yield ChatEvent("texto", texto_final)
                 yield ChatEvent("costo", costo_acumulado)
                 return
 
@@ -286,6 +362,16 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
                 }
                 for bloque in pedidos
             ]
+            for bloque in pedidos:
+                if bloque.name == "resultados_loteria":
+                    # Misma consulta, redactada para el usuario. No vuelve a
+                    # pedirle nada a la fuente: queda en el caché de arriba.
+                    entrada = bloque.input or {}
+                    redactado = texto_de_herramienta_para_usuario(
+                        loteria=entrada.get("loteria"), fecha=entrada.get("fecha")
+                    )
+                    if redactado:
+                        resultados_redactados.append(redactado)
             conversacion.append({"role": "user", "content": resultados})
 
         logger.warning("Se alcanzó el tope de %s iteraciones de herramientas",
