@@ -75,7 +75,12 @@ TOOL_DEFINITIONS = [
                         "año, usa dd-mm-aaaa. Si NO dijo el año (lo normal: "
                         "'el 11 de agosto', 'el 25 de diciembre'), manda SOLO "
                         "dd-mm — NUNCA inventes ni deduzcas el año tú mismo, "
-                        "el sistema lo resuelve solo con el año correcto."
+                        "el sistema lo resuelve solo con el año correcto. "
+                        "Si la dijo en forma relativa ('hoy', 'ayer', "
+                        "'anteayer', 'el viernes', 'el viernes pasado'), "
+                        "mándala TAL CUAL, en palabras: el sistema calcula la "
+                        "fecha. Nunca la conviertas tú ni le pidas al usuario "
+                        "la fecha exacta."
                     ),
                 },
             },
@@ -116,7 +121,10 @@ def execute_tool(name: str, tool_input: dict) -> str:
         return f"La herramienta '{name}' no existe."
 
     try:
-        logger.info("Ejecutando herramienta %s", name)
+        # Con los argumentos: sin ellos, cuando una consulta sale mal no hay
+        # forma de saber si el modelo pidió la lotería o la fecha equivocada.
+        # Son nombres de lotería y fechas, nada personal del usuario.
+        logger.info("Ejecutando herramienta %s %s", name, tool_input)
         return handler(**tool_input)
     except Exception:
         logger.exception("Fallo ejecutando la herramienta %s", name)

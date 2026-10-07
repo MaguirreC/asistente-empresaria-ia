@@ -49,8 +49,8 @@ TIMEOUT_SEGUNDOS = 8.0
 # tradicional (sortea un solo día a la semana), más un día de margen.
 DIAS_HACIA_ATRAS = 8
 
-# Los resultados de un día pasado ya no cambian, así que se guardan sin
-# vencimiento. Los de hoy sí cambian a medida que van sorteando.
+# Los resultados de un día YA CERRADO no cambian, así que se guardan sin
+# vencimiento. Los de un día en curso sí cambian a medida que van sorteando.
 CACHE_TTL_HOY_SEGUNDOS = 600  # 10 minutos
 
 # Cuánto se recuerda que una fecha falló. Sin esto, mientras el día en curso no
@@ -58,8 +58,17 @@ CACHE_TTL_HOY_SEGUNDOS = 600  # 10 minutos
 # de pasar al día anterior.
 CACHE_TTL_FALLO_SEGUNDOS = 300  # 5 minutos
 
-# fecha (dd-mm-yyyy) -> (momento en que se guardó, sorteos)
-_cache: dict[str, tuple[float, list[dict]]] = {}
+# fecha (dd-mm-yyyy) -> (momento en que se guardó, sorteos, si es definitiva)
+#
+# `definitiva` significa que la foto se tomó con esa fecha YA CERRADA, así que
+# no le falta ningún sorteo y puede guardarse sin vencimiento. Se guarda con la
+# entrada y no se deduce después comparando contra la fecha de hoy: una foto
+# tomada durante el día en curso está incompleta para siempre, aunque mañana
+# esa fecha ya sea pasada. Pasó en producción — alguien consultó el 01/09 a las
+# 20:09, Cruz Roja sorteaba a las 21:50, y al día siguiente esa foto sin Cruz
+# Roja se servía como definitiva: el resultado existía en la fuente y el
+# asistente respondía que no lo encontraba.
+_cache: dict[str, tuple[float, list[dict], bool]] = {}
 
 # fecha (dd-mm-yyyy) -> momento en que falló
 _fallos: dict[str, float] = {}
@@ -137,9 +146,10 @@ def _sorteos_de(fecha: str, es_hoy: bool) -> list[dict]:
     """Sorteos de esa fecha, desde el caché cuando se puede."""
     guardado = _cache.get(fecha)
     if guardado is not None:
-        vigente = not es_hoy or (time.monotonic() - guardado[0]) < CACHE_TTL_HOY_SEGUNDOS
+        momento, sorteos_guardados, definitiva = guardado
+        vigente = definitiva or (time.monotonic() - momento) < CACHE_TTL_HOY_SEGUNDOS
         if vigente:
-            return guardado[1]
+            return sorteos_guardados
 
     # Si esta fecha acaba de fallar, no se vuelve a intentar: se ahorra el
     # timeout completo y se pasa derecho al día anterior.
@@ -159,7 +169,10 @@ def _sorteos_de(fecha: str, es_hoy: bool) -> list[dict]:
         raise _SinDatos from e
 
     _fallos.pop(fecha, None)
-    _cache[fecha] = (time.monotonic(), sorteos)
+    # Solo es definitiva si la fecha ya estaba cerrada al consultarla. Con el
+    # día en curso se guarda con vencimiento: la siguiente consulta pasado el
+    # TTL la vuelve a traer, ya completa, y ahí sí queda definitiva.
+    _cache[fecha] = (time.monotonic(), sorteos, not es_hoy)
     return sorteos
 
 
@@ -196,9 +209,49 @@ def _fecha_legible(fecha_dt: datetime, hoy: datetime) -> str:
     return f"{_NOMBRES_DIA[fecha_dt.weekday()]} {fecha_dt.strftime('%d/%m/%Y')}{cuando}"
 
 
+_DIAS_SEMANA = {
+    "lunes": 0, "martes": 1, "miercoles": 2, "jueves": 3,
+    "viernes": 4, "sabado": 5, "domingo": 6,
+}
+
+
+def _fecha_relativa(texto: str, hoy: datetime) -> datetime | None:
+    """'hoy', 'ayer', 'anteayer' o un día de la semana ('el viernes', 'el
+    viernes pasado'), resueltos contra la fecha de hoy en Bogotá.
+
+    Se calcula aquí porque el modelo no puede: no sabe qué día es hoy y tiene
+    prohibido deducirlo. Antes, "y del viernes pasado" terminaba en que el
+    asistente le pedía al usuario la fecha exacta, o en que el modelo
+    inventaba una (pidió el miércoles 30/09 por "el viernes pasado").
+
+    Un día de la semana es el más reciente que ya pasó: "el viernes" dicho un
+    lunes es el de hace 3 días. Dicho el mismo viernes es hoy, salvo que diga
+    "pasado" o "anterior", que entonces es el de hace una semana.
+    """
+    palabras = re.findall(r"[a-z]+", _normalizar(texto))
+    if not palabras:
+        return None
+    if "anteayer" in palabras or "antier" in palabras or (
+        "antes" in palabras and "ayer" in palabras
+    ):
+        return hoy - timedelta(days=2)
+    if "ayer" in palabras:
+        return hoy - timedelta(days=1)
+    if "hoy" in palabras:
+        return hoy
+
+    dias = {_DIAS_SEMANA[p] for p in palabras if p in _DIAS_SEMANA}
+    if len(dias) != 1:
+        return None
+    atras = (hoy.weekday() - dias.pop()) % 7
+    if atras == 0 and ("pasado" in palabras or "anterior" in palabras):
+        atras = 7
+    return hoy - timedelta(days=atras)
+
+
 def _parsear_fecha(texto: str | None, hoy: datetime) -> datetime | None:
-    """Acepta dd-mm-yyyy, dd/mm/yyyy, yyyy-mm-dd, o dd-mm (sin año). None si
-    no se entiende.
+    """Acepta dd-mm-yyyy, dd/mm/yyyy, yyyy-mm-dd, dd-mm (sin año), o una
+    fecha relativa en palabras (ver `_fecha_relativa`). None si no se entiende.
 
     El caso sin año es el normal: el usuario casi nunca lo dice ("el 11 de
     agosto"), y el modelo no tiene forma confiable de saber qué año es "hoy"
@@ -210,6 +263,9 @@ def _parsear_fecha(texto: str | None, hoy: datetime) -> datetime | None:
     """
     if not texto:
         return hoy
+    relativa = _fecha_relativa(texto, hoy)
+    if relativa is not None:
+        return relativa
     limpio = texto.strip().replace("/", "-")
     for formato in ("%d-%m-%Y", "%Y-%m-%d"):
         try:

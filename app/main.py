@@ -9,6 +9,7 @@ import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -72,6 +73,35 @@ logging.basicConfig(
 # httpx registra cada petición HTTP en INFO y tapa las líneas que sí interesan
 # (uso de tokens, caché y decisiones del router).
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+class _SinHealthChecks(logging.Filter):
+    """Saca del log de acceso los health checks del balanceador.
+
+    El ALB pregunta por `/health` cada pocos segundos, las 24 horas, y cada
+    pregunta deja una línea. Medido sobre el grupo `/ecs/asistente-ia`: en 7
+    días hubo 106.033 eventos, de los cuales solo 222 eran turnos de
+    conversación. Es decir, **el 99,8% del log era ruido** — buscar una
+    conversación ahí es imposible, y CloudWatch cobra por lo ingerido.
+
+    Se filtra solo `uvicorn.access`: si el health check fallara, el error
+    seguiría apareciendo por otro logger. Y el resto de peticiones (`/chat`,
+    `/analitica/*`) se siguen registrando igual.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn formatea el acceso como
+        # '%s - "%s %s HTTP/%s" %d' % (cliente, metodo, ruta, version, estado)
+        # así que la ruta es el tercer argumento. Se mira ahí y no en el
+        # mensaje ya formateado para no descartar por accidente una línea que
+        # mencione "/health" por otro motivo.
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            return not str(args[2]).startswith("/health")
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_SinHealthChecks())
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +275,33 @@ def analitica_resumen(dias: int = 7, x_admin_key: str = Header(default="")):
     _verificar_admin_key(x_admin_key)
     dias = max(1, min(dias, 90))  # el TTL de los registros es de 90 días
     return analitica.resumen(dias)
+
+
+@app.get("/analitica/exportar")
+def analitica_exportar(dias: int = 7, x_admin_key: str = Header(default="")):
+    """Todas las consultas del período en CSV, para analizarlas en Excel.
+
+    Distinto de `/analitica/resumen`: ese devuelve agregados y recorta sus
+    listas a 100 filas para pintar el panel; este devuelve el detalle
+    completo, una fila por consulta, ya clasificada por intención y tema.
+
+    **Protegido igual que el resumen:** el archivo trae lo que escribieron los
+    usuarios (enmascarado, pero suyo), así que exige `X-Admin-Key`.
+    """
+    _verificar_admin_key(x_admin_key)
+    dias = max(1, min(dias, 90))
+    nombre = f"facibot-consultas-{datetime.now(timezone.utc):%Y%m%d}-{dias}d.csv"
+    return StreamingResponse(
+        analitica.exportar_csv(dias),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{nombre}"',
+            # Sin esto el navegador no puede leer el nombre del archivo cuando
+            # la descarga se hace por XHR desde otro origen — que es el caso:
+            # el panel vive en otro dominio que este servicio.
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @app.get("/admin/conocimiento", response_model=list[DocumentoResumen])
@@ -591,7 +648,11 @@ def chat(request: ChatRequest):
                 if producto:
                     avance = flujos.iniciar(producto)
                     logger.info("Arranca el flujo guiado de %s", producto)
-                    registro.update(respuesta=avance.mensaje, origen="flujo")
+                    # Con la acción: sin ella, en la analítica no se distingue
+                    # una compra arrancada desde el menú de una escrita a mano.
+                    registro.update(
+                        respuesta=avance.mensaje, origen="flujo", accion=accion
+                    )
                     yield f"data: {json.dumps({'delta': avance.mensaje}, ensure_ascii=False)}\n\n"
                     yield from _eventos_flujo(avance)
                     return

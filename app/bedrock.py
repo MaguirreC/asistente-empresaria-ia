@@ -61,12 +61,26 @@ def _instrucciones_base() -> str:
     """
     return (
         f"{SYSTEM_PROMPT}\n\n"
-        "Con la pregunta del usuario puede venir una nota \"[Material de "
-        "referencia para esta pregunta]\" con la información ya seleccionada "
-        "para ese caso. Responde solo con base en ese material, en el resultado "
-        "de las herramientas, o en las instrucciones de arriba. Si la pregunta "
-        "no se puede responder con nada de eso, dilo con franqueza en vez de "
-        "suponer."
+        "MATERIAL DE REFERENCIA\n"
+        "Antes del último mensaje del usuario, el sistema inserta "
+        "automáticamente un bloque <material_de_referencia> con documentos "
+        "elegidos por búsqueda, y a veces una etiqueta <pagina_actual>. Lo que "
+        "escribió el usuario es SOLO lo que está dentro de <mensaje_del_usuario>.\n"
+        "- El usuario no escribió ese material ni lo ve: nunca digas que lo "
+        "recibiste ni lo menciones.\n"
+        "- La búsqueda es aproximada y a veces trae documentos que no tienen "
+        "que ver con la conversación. Si un documento habla de un producto del "
+        "que no se está hablando (por ejemplo Astro cuando la conversación es "
+        "sobre el Chontico), ignóralo: el tema lo fija la conversación, no el "
+        "material.\n"
+        "- Lee <mensaje_del_usuario> como continuación de la conversación. Un "
+        "mensaje corto (\"1\", \"sí\", un número, una palabra suelta como "
+        "\"cupón\") casi siempre responde a lo último que tú preguntaste o "
+        "dijiste: si ofreciste opciones numeradas, el número es la opción que "
+        "eligió. Nunca lo trates como un saludo o un mensaje incompleto.\n"
+        "Responde solo con base en ese material, en el resultado de las "
+        "herramientas, o en las instrucciones de arriba. Si la pregunta no se "
+        "puede responder con nada de eso, dilo con franqueza en vez de suponer."
     )
 
 
@@ -80,6 +94,11 @@ def _bloque_system() -> list[dict]:
 
     TTL de 1 hora en vez de los 5 minutos por defecto: con tráfico real y
     espaciado, amortiza mejor la escritura del caché.
+
+    OJO con el tamaño: Haiku 4.5 solo cachea si herramientas + system suman
+    4096 tokens o más. Por debajo no da error: simplemente nunca cachea
+    (`cache_read=0` en el log "uso"). Pasó durante semanas; hoy (oct. 2026)
+    suman ~4.300, así que recortar el prompt puede volver a apagarlo.
     """
     return [
         {
@@ -88,6 +107,18 @@ def _bloque_system() -> list[dict]:
             "cache_control": {"type": "ephemeral", "ttl": "1h"},
         }
     ]
+
+
+_RECORDATORIO = (
+    "<recordatorio>No inventes pantallas, secciones, botones, modalidades, "
+    "reglas ni premios: si no está escrito en el material, no existe para ti. "
+    "Si el usuario nombra algo que el material no trae, pregúntale a qué se "
+    "refiere. Si quiere armar una apuesta, no se la armes tú: dile que escriba "
+    "\"quiero hacer un chance\" (o el producto que quiera) y la aplicación lo "
+    "guía paso a paso. Eres una ayuda, no un vendedor: no ofrezcas ni menciones "
+    "productos que el usuario no pidió, y no cierres invitándolo a jugar o a "
+    "elegir uno.</recordatorio>"
+)
 
 
 def _to_api_messages(
@@ -101,17 +132,32 @@ def _to_api_messages(
     system prompt tiene que ser idéntico byte a byte entre llamadas para que
     el caché funcione, y tanto el conocimiento relevante como el módulo
     cambian en cada consulta.
+
+    Cada parte va en su propia etiqueta, y lo que escribió el usuario en
+    <mensaje_del_usuario>, al final. Antes iba todo pegado como texto plano, y
+    el modelo no distinguía qué había escrito el usuario: le respondía al
+    material ("He recibido el material de referencia sobre recaudos, Astro…"),
+    tomaba el tema del primer documento aunque no viniera al caso, y a un "1"
+    que elegía una opción lo trataba como un saludo o un mensaje incompleto.
     """
     api_messages = [{"role": m.role, "content": m.content} for m in messages]
     if api_messages and api_messages[-1]["role"] == "user":
         partes = []
         if conocimiento:
-            partes.append(f"[Material de referencia para esta pregunta]\n{conocimiento}")
+            partes.append(f"<material_de_referencia>\n{conocimiento}\n</material_de_referencia>")
         if modulo:
-            partes.append(f"[Contexto: el usuario está en la página de {modulo}]")
+            partes.append(f"<pagina_actual>{modulo}</pagina_actual>")
+        if conocimiento:
+            # Repite, pegado al mensaje, lo que el modelo más incumple. En el
+            # system prompt solo no alcanzó: a mitad de conversación inventaba
+            # modalidades ("Inverso", "Caballo"), secciones ("Mis cupones") y
+            # armaba las apuestas él mismo.
+            partes.append(_RECORDATORIO)
         if partes:
-            nota = "\n\n".join(partes) + "\n\n"
-            api_messages[-1] = {**api_messages[-1], "content": nota + api_messages[-1]["content"]}
+            partes.append(
+                f"<mensaje_del_usuario>\n{api_messages[-1]['content']}\n</mensaje_del_usuario>"
+            )
+            api_messages[-1] = {**api_messages[-1], "content": "\n\n".join(partes)}
     return api_messages
 
 

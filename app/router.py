@@ -694,12 +694,24 @@ _RECARGA_DE_CELULAR = re.compile(
 )
 
 
+# Quien dice que YA radicó la PQRS pregunta por el seguimiento, no cómo
+# radicarla: ofrecerle "Ir a radicar mi PQRS" lo invita a duplicarla. Pasó con
+# "ya hice la pqr y aun no tengo respuesta". "Radicado" también cuenta: quien
+# lo menciona ("mi número de radicado") ya la tiene.
+_PQRS_YA_RADICADA = (
+    re.compile(r"\bya\b.{0,20}\b(hice|radique|puse|envie|mande|presente|subi|tengo|meti)\b"),
+    re.compile(r"\b(radique|radicado|radicada)\b"),
+)
+
+
 def _destino_por_texto(texto: str) -> str | None:
     plano = _normalizar(texto)
     for destino, patrones in _PATRONES_DESTINO:
         if not any(p.search(plano) for p in patrones):
             continue
         if destino == "saldo" and _RECARGA_DE_CELULAR.search(plano):
+            return None
+        if destino == "pqrs" and any(p.search(plano) for p in _PQRS_YA_RADICADA):
             return None
         return destino
     return None

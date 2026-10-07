@@ -1,10 +1,23 @@
 # Códigos promocionales
 
+## Cómo se entera el usuario
+
+El código promocional llega **únicamente por el medio por el que se envió**:
+**correo electrónico** o **WhatsApp**. **No existe ninguna sección en la
+página ni en el perfil** donde el usuario pueda consultar sus códigos — no le
+digas que busque en "perfil", "cuenta", "mis promociones" ni "recompensas".
+Si el cliente dice que no le aparece ningún código, oriéntalo a revisar el
+correo (incluida la carpeta de spam) o el WhatsApp donde lo recibió; si aun
+así no lo encuentra, a contactar servicio al cliente (ver
+`pqrs-y-contacto.md`).
+
 ## Cómo se redime
 
 En el **menú del header** (el menú principal de la página), en el apartado
-**"Código promocional"**. Si el código es válido, se **recarga el saldo** de
-la cuenta del cliente con el valor del código.
+**"Código promocional"**. Ahí el usuario **escribe** el código que recibió; ese
+apartado es solo para ingresarlo, **no lista** los códigos que tiene. Si el
+código es válido, se **recarga el saldo** de la cuenta del cliente con el valor
+del código.
 
 ## Por qué dice "ya fue usado" o "alcanzó el límite"
 

@@ -29,6 +29,16 @@ Los premios se expresan por **cada peso apostado**.
 > La página actualmente no ofrece modalidades de 5 cifras (Directo 5 /
 > Combinado 5), aunque la ley las contempla.
 
+## Cómo responder "¿qué lotería paga mejor?"
+
+Esta pregunta es frecuente y hay que responderla con cuidado: en el chance
+tradicional (y sus variantes), **todas las loterías pagan igual entre sí**.
+El premio depende de la **modalidad** que se juega (Uña, Pata, Directo,
+Combinado) y del **monto apostado**, no de qué lotería se eligió.
+
+Astro es la excepción: tiene su propio plan de premios y no se compara con las
+loterías del chance (ver `astro.md`).
+
 ## Anulación
 
 Una vez realizada, la apuesta **no se puede anular**.

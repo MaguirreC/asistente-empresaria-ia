@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     resultados_sorteos_url: str = "https://resultados.facilisimo.co/resultados/"
 
     # Servicio
-    cors_origins: str = "*"  # separados por coma
+    cors_origins: str = "https://www.facilisimo.co,https://administrativo.facilisimo.co"  # separados por coma
     max_tokens: int = 2048
 
     # Calcular los embeddings al arrancar, antes de atender tráfico, para que

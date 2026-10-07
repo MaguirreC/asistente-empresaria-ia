@@ -57,7 +57,7 @@ Esto sí es por terminal. El botón **"View push commands"** del repositorio te
 muestra estos mismos comandos ya con tus valores:
 
 ```bash
-aws ecr get-login-password --region <REGION> | docker login --username AWS --password-stdin <CUENTA>.dkr.ecr.<REGION>.amazonaws.com
+aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 440744233233.dkr.ecr.us-east-1.amazonaws.com
 ```
 
 ```bash
@@ -65,11 +65,11 @@ docker build -t asistente-ia:prod .
 ```
 
 ```bash
-docker tag asistente-ia:prod <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/asistente-ia:latest
+docker tag asistente-ia:prod 440744233233.dkr.ecr.us-east-1.amazonaws.com/asistente-ia:latest
 ```
 
 ```bash
-docker push <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/asistente-ia:latest
+docker push 440744233233.dkr.ecr.us-east-1.amazonaws.com/asistente-ia:latest
 ```
 
 > **Arquitectura:** App Runner corre en `x86_64`. Si construyes la imagen en un
@@ -307,24 +307,36 @@ Los logs están en **App Runner → tu servicio → Logs**, con dos pestañas:
 
 ## 6. Actualizar la app
 
-Cada vez que cambie el código:
+El servicio corre en **ECS** (cluster `default`, servicio `asistente-ia`) con
+la imagen de `facilisimo/asistente-ia` en ECR. Cada vez que cambie el código,
+desde Git Bash con Docker Desktop abierto:
 
 ```bash
-docker build -t asistente-ia:prod .
+scripts/desplegar.sh
 ```
 
-```bash
-docker tag asistente-ia:prod <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/asistente-ia:latest
-```
+Construye la imagen, guarda la versión actual de producción con un tag
+`previo-AAAAMMDD-HHMM`, sube la nueva, fuerza el despliegue en ECS, espera a
+que se estabilice y verifica que la tarea corre **exactamente** la imagen
+subida y que `/health` responde. Pide confirmación antes de tocar producción.
 
-```bash
-docker push <CUENTA>.dkr.ecr.<REGION>.amazonaws.com/asistente-ia:latest
-```
+Otros modos:
 
-Y en la consola: **App Runner → tu servicio → Deploy**.
+| Comando | Qué hace |
+|---|---|
+| `scripts/desplegar.sh --estado` | Solo mira: qué imagen corre, si coincide con `:latest`, health |
+| `scripts/desplegar.sh --rollback previo-…` | Vuelve a una imagen anterior |
+| `scripts/desplegar.sh --conocimiento a.md b.md` | Sube esos documentos a S3 (ver abajo) |
 
-App Runner levanta la versión nueva, espera a que pase el health check y recién
-ahí manda tráfico: **el despliegue no corta el servicio**.
+ECS levanta la versión nueva y solo le manda tráfico cuando pasa el health
+check: **el despliegue no corta el servicio**.
+
+> ⚠️ **Producción lee la base de conocimiento de S3**
+> (`KNOWLEDGE_S3_BUCKET=asistente-ia-conocimiento`), no de la imagen. Un cambio
+> en `app/knowledge/*.md` **no llega con el despliegue**: hay que subirlo con
+> `--conocimiento` y después desplegar (se lee al arrancar). El script muestra
+> el diff contra S3 antes de subir, porque S3 puede tener ediciones hechas desde
+> el panel administrativo que el repo no tiene; subir sin mirar las borraría.
 
 > Un cambio en la base de conocimiento (`app/knowledge/*.md`) también requiere
 > reconstruir y redesplegar: los `.md` viajan dentro de la imagen — **salvo
