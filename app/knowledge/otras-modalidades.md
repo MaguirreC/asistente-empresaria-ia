@@ -12,7 +12,10 @@ Aplica para las 6 modalidades de apuesta del chance tradicional.
 Modalidad con **premio y valor estipulados** (no los define el cliente).
 
 - Se apuesta **a las tres cifras**.
-- Juega con **todas las loterías del día**.
+- Se elige la **fecha** (hoy o los próximos días) y **la lotería** con la que
+  se juega. Tiene su propio listado de loterías, distinto del chance
+  tradicional.
+- El valor no es libre: se elige uno de los **tres valores fijos** de la tabla.
 - El cliente puede apostar hasta **dos (2) veces por cada uno de los tres
   valores** de la tabla siguiente (es decir, hasta 2 apuestas de $4.500, hasta
   2 de $5.500 y hasta 2 de $6.000).
@@ -44,7 +47,8 @@ sistema le ofrece al asesor la posibilidad de asegurarla por **$1.700 adicionale
 Modalidad de chance de **doble acierto**: el apostador selecciona **5 números**
 de 3 y/o 4 cifras, jugando con **2 loterías principales o sorteos diarios**
 que jueguen el mismo día, con la expectativa de que **2 de los números
-elegidos** coincidan con el resultado.
+elegidos** coincidan con el resultado. **Los 5 números deben ser distintos:
+no se puede repetir un número** en la misma apuesta.
 
 El **acumulado millonario** es un premio **paramutual**: se divide en partes
 iguales entre todos los que acertaron (ver también `chance-millonario.md`,

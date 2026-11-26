@@ -4,6 +4,8 @@ Fase 1: expone /chat conectado a Claude en Bedrock.
 Las fases siguientes añaden la base de conocimiento (RAG) y las herramientas
 que consultan los endpoints del backend.
 """
+import base64
+import binascii
 import json
 import logging
 import secrets
@@ -58,7 +60,9 @@ from app.router import (
 )
 from app.schemas import (
     BienvenidaResponse,
+    ChatAgenteRequest,
     ChatRequest,
+    ChatVozRequest,
     DocumentoConocimiento,
     DocumentoResumen,
     GuardarDocumentoRequest,
@@ -203,7 +207,9 @@ def interfaz():
     Es una herramienta interna de desarrollo. El widget definitivo lo construye
     el equipo de front dentro de la página de Facilísimo.
     """
-    return FileResponse(INDEX_HTML)
+    # Sin caché: es una página de desarrollo que cambia seguido, y el
+    # navegador seguía mostrando la versión vieja después de cada cambio.
+    return FileResponse(INDEX_HTML, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health", response_model=HealthResponse)
@@ -759,6 +765,125 @@ def chat(request: ChatRequest):
             # nunca lanza excepciones, así que tampoco puede romper el stream.
             if registro["pregunta"]:
                 analitica.registrar(**registro)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# --- Agente conversacional (en desarrollo) ---------------------------------
+@app.post("/v2/chat")
+def chat_agente(request: ChatAgenteRequest):
+    """El agente: sin router, menús ni flujos. Ver app/agente/__init__.py.
+
+    Solo existe con `AGENTE_ACTIVO=true` (en producción responde 404). Mismos
+    eventos SSE que `/chat` (`delta`, `descartar`, `progreso`, `navegacion`,
+    `usage`, `error`, `done`) más `conversacion` (siempre el primero: el id
+    que el front reenvía), `formulario`, `carrito` y `pago`; `usage` trae
+    además `modelo`. Contrato: CONTRATO_FRONT_AGENTE.md.
+    """
+    return _respuesta_agente(request, request.mensaje, audio=None)
+
+
+@app.post("/v2/chat/voz")
+def chat_agente_voz(request: ChatVozRequest):
+    """Una nota de voz: se transcribe con Amazon Transcribe y sigue igual que
+    `/v2/chat`. Antes de la respuesta llega `{"transcripcion": "..."}`, para
+    que el chat muestre lo que se entendió como mensaje de la persona."""
+    try:
+        audio = base64.b64decode(request.audio_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="audio_base64 no es base64 válido")
+    return _respuesta_agente(request, None, audio=audio)
+
+
+def _respuesta_agente(request, mensaje: str | None, audio: bytes | None):
+    if not settings.agente_activo:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    # Import diferido: si algo del agente fallara al importar, `/chat` y el
+    # resto del servicio arrancan igual.
+    from app.agente import memoria, nucleo, voz
+
+    conv = memoria.cargar_o_crear(request.conversacion_id, canal="web")
+    modulo = request.contexto.modulo if request.contexto else None
+
+    def sse(datos: dict) -> str:
+        return f"data: {json.dumps(datos, ensure_ascii=False)}\n\n"
+
+    def event_stream():
+        texto = mensaje
+        acumulado = ""
+        costo = 0.0
+        modelo = None
+        destino = None
+        try:
+            yield sse({"conversacion": conv.id})
+            if audio is not None:
+                yield sse({"progreso": "Escuchando tu nota de voz…"})
+                try:
+                    texto = voz.transcribir(audio)
+                except voz.VozError as e:
+                    # No se guarda nada en la conversación: no hubo mensaje.
+                    acumulado = str(e)
+                    yield sse({"delta": acumulado})
+                    return
+                yield sse({"transcripcion": texto})
+            for evento in nucleo.responder(
+                conv, texto, request.autenticado, modulo, por_voz=audio is not None
+            ):
+                if evento.tipo == "texto":
+                    acumulado += evento.valor
+                    yield sse({"delta": evento.valor})
+                elif evento.tipo == "descartar":
+                    acumulado = ""
+                    yield sse({"descartar": True})
+                elif evento.tipo == "progreso":
+                    yield sse({"progreso": evento.valor})
+                elif evento.tipo == "navegacion":
+                    destino = evento.valor
+                    yield sse({"navegacion": evento.valor})
+                elif evento.tipo == "formulario":
+                    yield sse({"formulario": evento.valor})
+                elif evento.tipo == "carrito":
+                    # Todas las compras listas de la conversación, no solo
+                    # las de este mensaje.
+                    yield sse({"carrito": evento.valor})
+                elif evento.tipo == "pago":
+                    # La persona pidió pagar: el front llena su carrito real
+                    # con estas compras y abre el modal de pago.
+                    yield sse({"pago": evento.valor})
+                elif evento.tipo == "modelo":
+                    modelo = evento.valor
+                elif evento.tipo == "costo":
+                    costo = evento.valor
+                    yield sse({"usage": {"costo_usd": costo, "modelo": modelo}})
+            memoria.guardar(conv)
+        except BedrockError as e:
+            logger.error("Error atendiendo /v2/chat: %s", e)
+            yield sse({"error": str(e)})
+        except Exception:
+            logger.exception("Error inesperado atendiendo /v2/chat")
+            yield sse({"error": "Tuvimos un inconveniente atendiendo tu solicitud. Intenta de nuevo."})
+        finally:
+            yield sse({"done": True})
+            logger.info(
+                "TURNO_AGENTE conv=%s voz=%s pregunta=%r respuesta=%r modelo=%s destino=%s",
+                conv.id, audio is not None, texto, acumulado, modelo, destino,
+            )
+            if settings.agente_analitica and texto:
+                analitica.registrar(
+                    pregunta=texto,
+                    respuesta=acumulado,
+                    origen="agente_voz" if audio is not None else "agente",
+                    accion=modelo,
+                    costo_usd=costo,
+                    modulo=modulo,
+                    autenticado=request.autenticado,
+                    sesion_id=request.sesion_id,
+                )
 
     return StreamingResponse(
         event_stream(),

@@ -21,6 +21,7 @@ import unicodedata
 from datetime import datetime
 
 from app.tools.resultados import (
+    SIGNOS_ASTRO,
     BOGOTA,
     DIAS_DE_UNA_SEMANA,
     ENLACE_RESULTADOS,
@@ -381,14 +382,30 @@ def _unir_mismo_dia(busquedas: list) -> list:
     return unidas
 
 
+# El signo que jugó en Astro: "con cáncer", "signo leo", "con todos los
+# signos". "Todos" solo cuenta con "signos" o "con todos": "los resultados de
+# todos" no es un signo.
+_SIGNO_JUGADO = re.compile(
+    r"\b(" + "|".join(SIGNOS_ASTRO) + r")\b|\b(todos los signos|con todos)\b"
+)
+
+
+def _signo_jugado(plano: str) -> str | None:
+    encontrado = _SIGNO_JUGADO.search(plano)
+    if not encontrado:
+        return None
+    return encontrado.group(1) or "todos"
+
+
 def _con_comparacion(
-    busquedas: list, jugado: str | None, pregunta_gane: bool, serie: str | None = None
+    busquedas: list, jugado: str | None, pregunta_gane: bool, serie: str | None = None,
+    signo: str | None = None,
 ) -> str:
     """Los resultados y, si dio su número, la comparación con un solo cierre."""
     busquedas = _unir_mismo_dia(busquedas)
     partes = [texto_para_usuario(b) for b in busquedas]
     if jugado:
-        comparacion = texto_comparacion(jugado, busquedas, serie)
+        comparacion = texto_comparacion(jugado, busquedas, serie, signo)
         if comparacion:
             partes.append(comparacion)
     elif pregunta_gane:
@@ -407,6 +424,7 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
         return None
 
     jugado, serie, pregunta = _numero_jugado(pregunta)
+    signo = _signo_jugado(plano)
     pregunta_gane = bool(_PREGUNTA_GANE.search(plano))
     # El número (y la serie) ya se dio antes en la conversación: se sigue
     # usando. Si pregunta si ganó ("y con risaralda cogí algo"), se busca en
@@ -469,7 +487,7 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
         previos = _resultados_previos(anterior)
         if previos:
             return _con_comparacion(
-                [buscar(c, f) for c, f in previos], jugado, pregunta_gane, serie
+                [buscar(c, f) for c, f in previos], jugado, pregunta_gane, serie, signo
             )
 
     if not consultas and _PIDE_PRINCIPALES.search(plano):
@@ -526,5 +544,5 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
         return texto_para_usuario(buscar(None, fecha))
 
     return _con_comparacion(
-        [buscar(c, fecha) for c in consultas], jugado, pregunta_gane, serie
+        [buscar(c, fecha) for c in consultas], jugado, pregunta_gane, serie, signo
     )

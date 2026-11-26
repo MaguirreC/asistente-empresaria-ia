@@ -32,6 +32,10 @@ _NOMBRE_POR_CODIGO_CORTO: dict[str, str] = {
     "QUIN": "LOTERIA DEL QUINDIO",
     "ANTD": "ANTIOQUEÑITA DIA",
     "DOMA": "DORADO MAÑANA",
+    # No está en el mapeo del front: llegaba como "DORN" a secas en Doble
+    # Play. Confirmado con el negocio (25 nov 2026). Mismo nombre que trae
+    # el listado del chance tradicional.
+    "DORN": "DORADO NOCHE",
     "CAFD": "CAFETERITO DIA",
     "CHOD": "CHONTICO DIA",
     "PA1D": "PAISITA DIA",

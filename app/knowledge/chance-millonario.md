@@ -9,7 +9,8 @@ Chance Millonario es una **modalidad de chance de doble acierto**, con
 "Doble Play" (ver `otras-modalidades.md`) y se juega igual: el apostador
 **elige 2 loterías** de las que juegan ese día y **5 números de 4 cifras**,
 con la expectativa de que 2 de esos números coincidan con el resultado de
-las loterías elegidas.
+las loterías elegidas. **Los 5 números deben ser distintos: no se puede
+repetir un número** en la misma apuesta.
 
 ## Precio
 

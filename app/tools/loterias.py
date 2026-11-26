@@ -52,7 +52,9 @@ class Loteria(NamedTuple):
 
 
 # fecha -> (momento en que se guardó, loterías normalizadas)
-_cache: dict[str, tuple[float, list[Loteria]]] = {}
+# Clave: (código de producto, fecha). El chance (2033) y el Súper Chance
+# (2072) traen listados distintos para el mismo día.
+_cache: dict[tuple[str, str], tuple[float, list[Loteria]]] = {}
 
 # Nombre del día en español, calculado en código. El modelo NUNCA debe deducir
 # el día de la semana a partir de la fecha numérica: ya vimos que se equivoca
@@ -84,11 +86,11 @@ def _describir_espera(minutos: int) -> str:
     return f"faltan {horas} h" if resto == 0 else f"faltan {horas} h {resto} min"
 
 
-def _consultar_backend(fecha: str) -> list[Loteria]:
+def _consultar_backend(fecha: str, codigo_producto: str) -> list[Loteria]:
     """Pide el listado al backend y lo normaliza, ordenado por hora de cierre."""
     respuesta = httpx.get(
         f"{settings.backend_base_url}/chance/loterias",
-        params={"codeProducto": settings.chance_code_producto, "date": fecha},
+        params={"codeProducto": codigo_producto, "date": fecha},
         timeout=TIMEOUT_SEGUNDOS,
     )
     respuesta.raise_for_status()
@@ -112,18 +114,20 @@ def _consultar_backend(fecha: str) -> list[Loteria]:
     return sorted(normalizadas, key=lambda l: (l.hora is None, l.hora or hora_del_dia.min))
 
 
-def _obtener_loterias(fecha: str) -> list[Loteria]:
+def _obtener_loterias(fecha: str, codigo_producto: str | None = None) -> list[Loteria]:
     """Listado del día, desde el caché si está vigente.
 
     Si el backend falla pero hay una copia del mismo día, la devuelve: un dato
     de hace unos minutos es mejor que no responder. Nunca sirve otra fecha.
     """
-    guardado = _cache.get(fecha)
+    codigo_producto = codigo_producto or settings.chance_code_producto
+    clave_cache = (codigo_producto, fecha)
+    guardado = _cache.get(clave_cache)
     if guardado and (time.monotonic() - guardado[0]) < CACHE_TTL_SEGUNDOS:
         return guardado[1]
 
     try:
-        loterias = _consultar_backend(fecha)
+        loterias = _consultar_backend(fecha, codigo_producto)
     except (httpx.HTTPError, ValueError) as e:
         logger.error("Fallo consultando loterías: %s", e)
         if guardado is None:
@@ -137,7 +141,7 @@ def _obtener_loterias(fecha: str) -> list[Loteria]:
     for clave, (guardado_en, _) in list(_cache.items()):
         if (time.monotonic() - guardado_en) >= CACHE_TTL_SEGUNDOS:
             del _cache[clave]
-    _cache[fecha] = (time.monotonic(), loterias)
+    _cache[clave_cache] = (time.monotonic(), loterias)
     return loterias
 
 
@@ -201,6 +205,7 @@ def resumen_para_usuario() -> str:
 
 def loterias_para_fecha(
     fecha: str,
+    codigo_producto: str | None = None,
 ) -> list[tuple[str, str, hora_del_dia | None]] | None:
     """Loterías jugables en esa fecha (dd/MM/yyyy), como (nombre, hora, hora).
 
@@ -214,9 +219,12 @@ def loterias_para_fecha(
     Devuelve **None** si no se pudo consultar el listado, que es distinto de
     `[]` ("ese día no juega ninguna"): quien llama le dice cosas diferentes al
     usuario en cada caso.
+
+    `codigo_producto`: por defecto el del chance tradicional (2033); el Súper
+    Chance usa 2072, con su propio listado.
     """
     try:
-        loterias = _obtener_loterias(fecha)
+        loterias = _obtener_loterias(fecha, codigo_producto)
     except _SinDatos:
         return None
     ahora = datetime.now(BOGOTA)

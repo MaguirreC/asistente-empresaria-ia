@@ -8,3 +8,6 @@ env/
 .DS_Store
 .idea/
 .vscode/
+
+# Conversaciones del agente en local (app/agente/memoria.py)
+.agente_conversaciones.json

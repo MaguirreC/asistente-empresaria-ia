@@ -56,6 +56,16 @@ _PATRONES_SENSIBLES: tuple[tuple[re.Pattern, str], ...] = (
     # Por debajo de 6 quedan los números de chance (3-5 cifras), que sí
     # interesan para el análisis y no identifican a nadie.
     (re.compile(r"\b\d{6,}\b"), "[dato]"),
+    # Fechas de nacimiento o de expedición del documento: en los registros
+    # reales hay usuarios que las escriben creyendo que el chat los registra.
+    # Solo años viejos (19xx, 200x): una fecha reciente suele ser la de un
+    # sorteo ("resultados del 20/11/2026"), que sí interesa para el análisis.
+    (re.compile(r"\b\d{1,2}[/\-.]\d{1,2}[/\-.](?:19\d{2}|200\d)\b"), "[fecha]"),
+    # Palabras sueltas que mezclan letras y dígitos, de 6 caracteres o más,
+    # con o sin símbolos: así se ven las contraseñas ("Abcd1984*"). Pasó en
+    # producción, alguien pegó la suya. Se pierde algún "chance5000" de vez
+    # en cuando, que es barato.
+    (re.compile(r"(?<!\S)(?=\S*[A-Za-zÁÉÍÓÚáéíóúÑñ])(?=\S*\d)\S{6,}(?!\S)"), "[dato]"),
 )
 
 
@@ -81,6 +91,7 @@ _FRASES_SIN_RESPUESTA = (
     "no encontre esa informacion",
     "no puedo ayudarte con eso",
     "no tengo detalles sobre",
+    "no tengo el detalle",
     "te recomiendo comunicarte con servicio al cliente",
     "comunicate con servicio al cliente para",
 )

@@ -81,25 +81,38 @@ def _paso_segunda_loteria(datos: dict) -> Paso:
 _SOLO_DIGITOS = re.compile(r"\D")
 
 
-def _interpretar_numero(texto: str) -> str | None:
+def _interpretar_numero(texto: str, ya_elegidos: list[str]) -> str | None:
+    """Los 5 números no se pueden repetir (confirmado con el negocio, 25 nov
+    2026), igual que en Chance Millonario. El número al azar tampoco puede
+    caer en uno ya elegido."""
     digitos = _SOLO_DIGITOS.sub("", texto)
     if len(digitos) == 4:
-        return digitos
+        return digitos if digitos not in ya_elegidos else None
     if texto.strip() == "1" or pide_aleatorio(texto):
-        return numero_aleatorio(4)
+        while True:
+            numero = numero_aleatorio(4)
+            if numero not in ya_elegidos:
+                return numero
     return None
 
 
-def _paso_numero(indice: int) -> Paso:
+def _paso_numero(indice: int, ya_elegidos: list[str]) -> Paso:
+    repetido = (
+        f" No puede repetir uno ya elegido ({', '.join(ya_elegidos)})."
+        if ya_elegidos else ""
+    )
     return Paso(
         id=f"numero_{indice}",
         pregunta=(
             f"Número {indice} de {CANTIDAD_NUMEROS} — ¿cuál eliges?\n\n"
-            "Siempre son **4 cifras** (0000 a 9999)."
+            "Siempre son **4 cifras** (0000 a 9999), sin repetir."
         ),
         opciones=("Elegir un número al azar 🎲",),
-        interpretar=_interpretar_numero,
-        ayuda="Necesito un número de 4 cifras exactas. También puedes pedirme uno al azar.",
+        interpretar=lambda texto: _interpretar_numero(texto, ya_elegidos),
+        ayuda=(
+            "Necesito un número de 4 cifras exactas, distinto de los anteriores."
+            f"{repetido} También puedes pedirme uno al azar."
+        ),
     )
 
 
@@ -113,7 +126,7 @@ def _siguiente_paso(datos: dict) -> Paso | None:
         return _paso_segunda_loteria(datos)
     for i in range(1, CANTIDAD_NUMEROS + 1):
         if f"numero_{i}" not in datos:
-            return _paso_numero(i)
+            return _paso_numero(i, [datos[f"numero_{j}"] for j in range(1, i)])
     return None
 
 

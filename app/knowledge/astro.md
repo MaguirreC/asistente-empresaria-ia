@@ -10,7 +10,13 @@ Astro.
   existe una modalidad separada de 3 o 2 cifras** — el premio de menos cifras
   (ver más abajo) es por coincidencia parcial de ese mismo número de 4, no por
   comprar un tiquete más corto.
-- **Signo zodiacal:** se elige 1 de los 12 signos del zodiaco.
+- **Signo zodiacal:** se elige 1 de los 12 signos del zodiaco, o la opción
+  **"Todos"** (los 12 signos). Con "Todos" sigue siendo **una sola apuesta**
+  y **cuesta el valor que se elija**, no 12 veces ese valor (en la pantalla,
+  una apuesta de $800 con signo "Todos" suma $800 al total).
+  **Cuánto paga un premio jugando con "Todos" NO está confirmado:** no se
+  sabe si aplica el mismo plan de premios de abajo. Si preguntan, decir que
+  ese dato no está disponible y remitir a servicio al cliente; no suponerlo.
 - **Orden estricto:** los números deben coincidir **en el mismo orden** en que
   se apostaron. No hay una modalidad "combinado" como en el chance.
 - **Tipo de sorteo:** se puede jugar **Astro Sol** (sorteo del día) o **Astro
@@ -29,6 +35,8 @@ Astro.
 
 - **Mínimo:** $500 por tiquete.
 - **Máximo:** $10.000 por tiquete.
+- **Máximo 4 apuestas por transacción** (cada apuesta con su número, signo y
+  valor). Para jugar más, se hace otra compra.
 
 Es un rango distinto al del chance tradicional (que empieza en $600): no
 confundir los mínimos de un producto con los del otro.

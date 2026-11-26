@@ -28,6 +28,11 @@ guiado (incluidos `usos_modelo` y `sesion_id`), que el panel administrativo
 consuma `/analitica/*` y `/admin/conocimiento`, y destrabar el despliegue
 automático. Ver **"Lo que sigue"** más abajo.
 
+> 🚧 **Hay un agente conversacional en desarrollo** (`/v2/chat`,
+> `app/agente/`), que no está en producción. Ver **"El agente"** más
+> abajo, antes de tocar las recetas de `app/flujos/`: el agente también
+> las usa.
+
 > **Para Claude Code:** las reglas cortas del proyecto están en `CLAUDE.md`.
 > Este documento es el detalle: arquitectura, decisiones y bugs ya resueltos.
 
@@ -361,6 +366,191 @@ desplegar **no aplica el cambio**. Hay que subirlo con
 `scripts/desplegar.sh --conocimiento archivo.md`, que primero muestra el
 diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
 
+## El agente (`/v2/chat`) — en desarrollo, no está en producción
+
+**Por qué existe.** El negocio pidió (nov 2026) pasar de un bot de menús y
+flujos a un **agente de ventas**: que entienda lo que la persona escribe como
+le hablaría a un asesor, mantenga el contexto, consulte datos reales, arme las
+compras y recomiende, con tono profesional, y que más adelante funcione
+también en WhatsApp. Ahorrar tokens dejó de ser la prioridad; la regla de
+"lo que se puede calcular va en código" sigue igual.
+
+**Cómo convive con producción.** Mismo repo y mismo servicio, código aislado
+en `app/agente/` y un endpoint aparte, `POST /v2/chat`, que responde `404`
+salvo con `AGENTE_ACTIVO=true` (en local va en `.env`). `/chat`, el router y
+los flujos no se tocaron, **con la excepción de las recetas compartidas**
+(abajo). El contrato para el front está en **`CONTRATO_FRONT_AGENTE.md`** (el
+documento que se le entrega al dev de front). En el banco de pruebas se
+prueba con la casilla **"🤖 Agente (v2)"**.
+
+### Cómo responde un turno (`app/agente/nucleo.py`)
+
+1. **Tope de costo** por conversación (`AGENTE_COSTO_MAX_USD`, $0,50): al
+   pasarlo se pide empezar una nueva.
+2. **Resultados en código, sin modelo.** Si el mensaje pide un resultado o
+   "¿gané?" y `resultados_directos.responder` lo entiende por completo, se
+   responde de una (regla 6, `"modelo": "codigo"`, costo 0). Antes se
+   descartan las preguntas que nombran "gano" o un sorteo sin pedir un
+   resultado (`_NO_PIDE_RESULTADO`: cuánto se ganaría, a qué hora cierra,
+   "armémelo"…), y un mensaje corto solo cuenta como seguimiento si lo
+   último fue un resultado redactado en código.
+3. **Elección de modelo** (`modelos.py`): Haiku 4.5 por defecto; Sonnet 5 si
+   hay señal de compra, reclamo, frustración o juego problemático, si la
+   conversación es larga, o si Haiku llama `pedir_asesor_avanzado`. Una vez
+   en Sonnet se queda `AGENTE_TURNOS_AVANZADO` (6) turnos. Haiku 5.5 y
+   Sonnet 5.5 dieron 404 en Bedrock: por eso los defaults son 4.5 y 5.
+4. **Bucle de herramientas** con el system prompt cacheado 1 hora
+   (`prompt.py`: identidad + **toda** la base de conocimiento, sin RAG;
+   unas 25-31 mil tokens) y un `contexto_del_turno` por mensaje (fecha,
+   sesión, pantalla y el trato: **tú profesional**, sin jerga ni emojis;
+   el negocio lo pidió el 26 nov 2026 en vez del "usted" inicial).
+5. **Guardia de la regla 6:** si el turno es de resultados y el modelo da uno
+   que no salió de `resultados_loteria`, se le pide consultar una vez; si
+   consultó, el texto se reemplaza por el redactado en código.
+6. **Cierre de compra:** el resumen (cifras, números, loterías, totales) lo
+   escribe el código; el modelo solo pone la frase final.
+
+### Herramientas del agente
+
+| Herramienta | Qué hace |
+|---|---|
+| Las de `app/tools` | Loterías, acumulados, resultados (las mismas de `/chat`) |
+| `horario_astro` | Estado de Astro Sol/Luna hoy, con las reglas de `flujos/astro.py` |
+| `calcular_premio_chance` (`premios_chance.py`) | Premio por modalidad con `/chance/premio-config` (IVA 1,19, multiplicadores, retención 20 % sobre el umbral). Verificado contra el simulador de la pantalla. Con `objetivo`, recomienda la apuesta más probable que llega al premio pedido, sin sugerir apostar más |
+| `calcular_premio_astro` (`premios_astro.py`) | Premio **bruto** del plan de `astro.md` (42.000×, 1.000×, 100×). No calcula neto: IVA/retención en Astro no están confirmados |
+| `preparar_compra` (`compras.py`) | Arma la compra recorriendo **las mismas recetas de `app/flujos/`** sin hacer preguntas paso a paso: recibe todos los datos de una vez, resuelve "al azar", fecha por defecto hoy, jornadas, y dice qué falta o qué no es válido |
+| (regla en `preparar_compra`) | **Chance sin modalidad dicha = Directo** (pedido por el negocio el 26 nov 2026): no se pregunta; Combinado, Pata o Uña solo si la persona lo dice. Si llegan `valor_*` sin `modalidades`, se deducen de ellos; en una corrección se respeta la modalidad ya confirmada. Solo en el agente: la receta compartida sigue preguntando |
+| `ir_a_pantalla` | Botón de navegación (mismos módulos que el router, más `doble_play`) |
+| `ir_a_pagar` (`pago.py`) | Cuando la persona pide pagar: evento `pago` con el carrito completo y el total, para que el front llene su carrito real (`CartService`) y abra el modal de pago. Revisa los límites del carrito de la web (5 productos, $5.000.000). El agente nunca paga |
+| `pedir_asesor_avanzado` | Solo en Haiku: pasa el turno a Sonnet |
+
+**Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM
+16 bits mono (8-48 kHz, máx. 60 s) en base64; se transcribe con **Amazon
+Transcribe Streaming** (`es-US`, paquete `amazon-transcribe`; sin S3, el
+audio no se guarda), llega el evento `transcripcion` y sigue igual que un
+mensaje escrito, con `por_voz` en el `contexto_del_turno` para que el
+agente repita el número al armar. Probado con notas sintetizadas con
+Polly: 6 s de audio en ~2 s, números ya en cifras ("al 4521"). Confunde
+nombres propios: en una prueba real "chontico" salió "chico", "Cantico" y
+"Chontico Díaz", y "el veinticinco doce" salió como fecha ("25/12"). Tres
+capas: (1) vocabulario personalizado `facibot-loterias-es-us` (creado el 26
+nov 2026 en us-east-1 con `scripts/vocabulario_voz.py`; si falta, se
+transcribe sin él); (2) `voz.corregir` arregla deformaciones que no son
+palabras (Chonico, Chontigo, Contico, Cantico, astrosol, double play) y los
+guiones que pone el vocabulario; (3) las notas de voz van siempre a Sonnet,
+con una nota sobre "chico" ≈ Chontico y números en pares escritos como
+fecha. Ogg/Opus (WhatsApp) queda para esa fase. En ECS el rol necesita
+`transcribe:StartStreamTranscription`.
+
+**Venta cruzada** (`venta_cruzada.py`): al cerrar una compra se sugiere otro
+producto, una sola vez por producto y por conversación (chance de 4 cifras →
+Astro con el mismo número, o Chance Millonario; Súper Chance → Chance
+Millonario; Astro → chance; Chance Millonario ↔ Doble Play; Baloto ↔ MiLoto),
+con el acumulado real si lo hay. **No se ofrece nada** si en la conversación
+hubo señales de juego problemático.
+
+### Memoria y carrito (`memoria.py`)
+
+La conversación vive en el servidor (WhatsApp no manda historial), con id
+`web:<uuid>` (más adelante `wa:<teléfono>`), y expira a las 24 horas. Guarda
+solo el texto de cada turno (últimos 40 al modelo), el costo, los turnos de
+Sonnet que quedan, los datos confirmados de cada compra (para que una
+corrección no vuelva a sortear lo que salió al azar), las ofertas ya hechas y
+el **carrito** (todas las compras listas, por `producto:apuesta`; una
+corrección reemplaza). Con `AGENTE_TABLA_CONVERSACIONES` vacío se usa un
+archivo local, `.agente_conversaciones.json` (en `.gitignore`), para
+sobrevivir a las recargas de `run_dev.py`; en ECS hace falta la tabla de
+DynamoDB (**no creada todavía**).
+
+### ⚠️ Cambios en recetas compartidas (afectan `/chat` al desplegar)
+
+Se hicieron para el agente pero viven en código que también usa producción:
+
+- `flujos/astro.py`: máximo 4 apuestas por compra y signo "Todos".
+- `flujos/baloto.py`: la Revancha va **por apuesta** (`revancha`/`valor` en
+  cada una); cambia el JSON del formulario (`CONTRATO_FRONT.md` § 7.4.3).
+- `flujos/chance_millonario.py` y `doble_play.py`: no se repiten números, y
+  el azar los evita. Doble Play Regional vale **$4.500**.
+- `flujos/super_chance.py` (nuevo, producto 2072, valores $4.500/$5.500/
+  $6.000): solo lo usa el agente.
+- `tools/loterias.py`: acepta `codigo_producto` (caché por código y fecha).
+- `tools/loterias_acumulados.py`: `DORN` = Dorado Noche.
+- `tools/resultados.py` y `resultados_directos.py`: "¿gané?" en Astro
+  compara también el signo.
+- Conocimiento: `astro.md`, `otras-modalidades.md` y `chance-millonario.md`
+  cambiaron; en producción se leen de S3 y hay que subirlos con
+  `--conocimiento` (revisando el diff).
+
+### Bugs del agente ya resueltos (no repetirlos)
+
+- **Una segunda apuesta pisaba la primera** (todas con ref "1"): ahora cada
+  compra tiene clave `producto:apuesta`.
+- **El cierre solo mostraba la última compra** (Astro + chance → solo el
+  chance): carrito de la conversación y evento `carrito`.
+- **Preguntas paso a paso como la pantalla**: el prompt y `preparar_compra`
+  piden todo lo que falta en una sola frase.
+- **"No pude verificar ese resultado" en plena compra** (números y signos
+  parecían resultados): el guardia solo actúa si el turno es de resultados.
+- **El atajo de resultados contestaba cosas que no eran resultados**
+  ("cuánto me gano si le meto 2 mil", "hasta qué hora", "armémelo con el
+  4521"): `_NO_PIDE_RESULTADO` y seguimiento solo tras un resultado real.
+- **La nota interna del guardia llegaba al usuario** ("Tiene razón, no debí
+  dar ningún resultado…"): la nota pide no mencionarla.
+- **Motivos inventados** ("Chontico Día ya cerró", "solo sorteos diarios")
+  cuando una lotería no está en el listado de un juego: se dice solo "no está
+  disponible para este juego", sin motivo.
+- **Cifras inventadas**: premios de Astro multiplicados por el modelo y un
+  premio de chance inventado en la venta cruzada; ahora todo sale de las
+  calculadoras, y la venta cruzada prohíbe agregar cifras.
+- **Revancha cobrada una vez para todo el tiquete** y **números re-sorteados
+  al corregir**: Revancha por apuesta y reuso de los datos confirmados.
+- **La conversación se perdía al recargar el servidor** en local: respaldo en
+  archivo.
+- **"Con chontico" quedaba en Chontico Día "porque es la única"**, cuando
+  Chontico Noche también jugaba: en la franja de la noche "chontico"
+  coincidía con dos (y Súper Chontico), la receta lo daba por ambiguo ahí y
+  solo quedaba el del mediodía. Ahora `compras._coinciden` cuenta las
+  coincidencias en todo el listado y, si hay varias, el agente pregunta
+  "¿Chontico Día o Chontico Noche?". Con "Dorado" (Mañana/Tarde/Noche) la
+  herramienta decía "no está disponible para este juego": también pregunta
+  ahora. Y "la de Bogotá" se reintenta sin "la de" (solo en el agente: la
+  receta compartida no se tocó).
+- **"Un chance con cada una" tras listar las principales** se respondía
+  "¿en qué loterías?": regla en el prompt para resolver referencias a lo
+  que el agente acaba de nombrar ("cada una", "las dos primeras"). Y
+  "hazme el 4521…" sin nombrar producto cuenta como señal de compra
+  (Sonnet): Haiku había inventado la segunda lotería.
+- **El navegador mostraba un banco de pruebas viejo**: `/` se sirve con
+  `Cache-Control: no-store`.
+
+### Costo medido
+
+Entre $0,005 y $0,02 por mensaje con caché; el primer mensaje que atiende
+cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
+≈ $0,13 en Sonnet). Se registra cada turno en el log (`TURNO_AGENTE`).
+
+### Lo que falta para producción
+
+1. Que el front integre `/v2/chat` (`CONTRATO_FRONT_AGENTE.md`): eventos
+   `carrito` y `pago`, y la propuesta de llenar su `CartService` y abrir el
+   modal de pago (por confirmar con ellos). Súper Chance: el front lo
+   agrega como `CHANCE` con `product` 2072 y el valor en `valorDirecto`.
+   **Antes del próximo despliegue**, el front debe leer la Revancha de
+   Baloto por apuesta: hoy lee `formulario.revancha` y la perdería.
+2. Darle al rol de ECS el permiso `transcribe:StartStreamTranscription`
+   (notas de voz) y, si se quiere, crear el vocabulario personalizado.
+3. Crear la tabla de DynamoDB de conversaciones (clave `id`, TTL `ttl`) y
+   ponerla en `AGENTE_TABLA_CONVERSACIONES`; activar `AGENTE_ANALITICA` si se
+   quiere en el panel.
+4. Desplegar con `AGENTE_ACTIVO=true` y subir los `.md` cambiados (con
+   confirmación, por las recetas compartidas de arriba).
+5. **WhatsApp**: no empezado. La memoria ya acepta otro canal, pero falta
+   decidir cómo se compra sin una pantalla que prellenar (enlace a la
+   pantalla con el carrito, por ejemplo).
+6. Pendientes de negocio en `_PENDIENTES.md`: premio de Astro con "Todos",
+   si a Astro se le aplica IVA/retención, verificar Combinado 3 cifras en el
+   simulador (debería dar $69.748 con $1.000).
+
 ## Bugs reales encontrados y corregidos (para no repetirlos)
 
 1. **Comparación de horas la hacía el modelo** → decía "no alcanzas" cuando sí
@@ -616,6 +806,16 @@ diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
     cambiaron las que estaban mal. "que es la una" escrito sin ñ sigue sin
     encontrarlo: es indistinguible de la palabra "una".
 
+25. **"El Quindío de hace 8 días" daba el sorteo equivocado y un "¿gané?"
+    falso (26/11/2026).** Hace 8 días era miércoles 18/11 y el Quindío juega
+    los jueves: `buscar` solo retrocedía y respondió el 12/11, cuando el 19/11
+    estaba a un día y era el último. Peor: "jugué el 5130… ¿gané?" comparó
+    solo con el 12/11 y dijo "no tuvo premio", y el 5130 era el ganador del
+    19/11. Arreglo (`tools/resultados.py`, compartido con `/chat`): si la
+    fecha pedida no tuvo sorteo, `_buscar_posterior` busca hasta 3 días
+    hacia adelante (sin pasar de hoy); la respuesta muestra los dos más
+    cercanos y `texto_comparacion` compara con los dos.
+
 ## Regla de diseño que atraviesa todo el proyecto
 
 **Si algo se puede calcular en código sin margen de error, no se le deja al
@@ -653,8 +853,11 @@ modelo redacta y decide intención; no hace cuentas ni compara.
 
 ## Base de conocimiento — estado (`app/knowledge/*.md`)
 
-**25 documentos, todos los productos que se venden hoy están cubiertos**
-(excepto Betplay, que tiene flujo guiado pero no tiene documento):
+**27 documentos, todos los productos que se venden hoy están cubiertos.**
+`betplay.md` (mínimo: es recarga de una cuenta externa) y
+`promociones-y-bonos.md` (código vs. cupón; no describe promociones vigentes)
+salieron de la revisión de analítica del 25 nov 2026; las preguntas abiertas
+de esa revisión están en `_PENDIENTES.md` (ítems 2 a 10):
 
 - *Cuenta y plataforma:* registro y cuenta, ingreso y contraseña, saldo y
   recargas, pagos y transacciones, transacciones declinadas, premios, colillas,
@@ -708,6 +911,7 @@ repo, hay que traerlos a mano.
 | 5. Router de botones y menú | ✅ Menú numerado, submenús, navegación a módulos, todo gratis |
 | 6. Infraestructura AWS (despliegue) | ✅ ECS Express Mode, conocimiento en S3, analítica en DynamoDB, presupuesto con bloqueo. Despliegue manual con `scripts/desplegar.sh` (el de GitHub Actions sigue bloqueado) |
 | 7. Flujo guiado de compra | 🟡 Chance, Astro, Chance Millonario, Doble Play Regional, Baloto, MiLoto y Betplay completos y probados en local (incluido contra los endpoints reales del backend de ventas). Falta: que el front lo implemente (incluidos `usos_modelo` y `sesion_id`), y las recetas de Lotería/Recargas/Paquetes/Recaudos si el negocio las quiere |
+| 9. Agente conversacional (`/v2/chat`) | 🟡 Funciona en local: entiende, recuerda, consulta, arma compras de 8 productos y recomienda. Falta integración del front, tabla de DynamoDB, despliegue y WhatsApp (ver "El agente") |
 | 8. Panel administrativo | 🟡 Backend listo: `/analitica/resumen` (con intención, tema y usuarios únicos), `/analitica/exportar` (CSV) y `/admin/conocimiento`. Lo construye el front administrativo |
 
 ## Despliegue (Fase 6) — cómo hacerlo
@@ -845,6 +1049,8 @@ Pendientes chicos:
   aunque el backend real lo soporta (`/baloto/reglas`). El flujo replica
   exactamente lo que promete el guion informativo (números + superbalota +
   Revancha); ofrecer más es un cambio de alcance explícito, no un ajuste.
+  Desde el 25 nov 2026 la Revancha va **por apuesta** (así cobra la
+  pantalla real), no una vez por tiquete.
 
 ## Archivos de referencia importantes
 
@@ -858,6 +1064,10 @@ Pendientes chicos:
   `chance.py`, `astro.py`, `chance_millonario.py`, `doble_play.py`,
   `baloto.py`, `miloto.py`, `betplay.py`. Para agregar un producto, copiar la
   estructura de la receta más parecida.
+- `app/agente/` — el agente de `/v2/chat` (sección "El agente"):
+  `nucleo.py` (el turno), `prompt.py`, `modelos.py`, `herramientas.py`,
+  `compras.py`, `premios_chance.py`, `premios_astro.py`,
+  `venta_cruzada.py` y `memoria.py`.
 - `app/analitica.py` y `app/categorias.py` — registro de consultas y su
   clasificación para el panel (sección 10).
 - `scripts/desplegar.sh` — despliegue a producción, `--estado`,

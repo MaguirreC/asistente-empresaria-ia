@@ -74,6 +74,47 @@ class Settings(BaseSettings):
     limite_mensajes_activo: bool = True
     limite_mensajes_max: int = 30
 
+    # --- Agente conversacional (/v2/chat, en desarrollo) -----------------
+    # Apagado por defecto: en producción `/v2/chat` responde 404 y `/chat`
+    # sigue igual. Se enciende solo en local y en el servicio de pruebas
+    # (`asistente-ia-agente`). Ver app/agente/__init__.py.
+    agente_activo: bool = False
+    # Dos modelos: el rápido atiende por defecto y el avanzado entra cuando
+    # la conversación lo pide (venta, reclamo, frustración...). Ver
+    # app/agente/modelos.py.
+    #
+    # Haiku 5.5 y Sonnet 5.5 están listados en Bedrock pero esta cuenta
+    # responde 404 con ellos (probado el 2026-11-25); al habilitarlos basta
+    # con cambiar estas variables. Esfuerzo vacío = no se manda el parámetro
+    # (Haiku 4.5 no lo acepta).
+    agente_modelo_rapido: str = "anthropic.claude-haiku-4-5"
+    agente_modelo_avanzado: str = "anthropic.claude-sonnet-5"
+    agente_esfuerzo_rapido: str = ""
+    agente_esfuerzo_avanzado: str = "medium"
+    # Una vez que la conversación pasa al avanzado, se queda ahí estos
+    # turnos: saltar de modelo en cada mensaje cambia el tono y pierde caché.
+    agente_turnos_avanzado: int = 6
+    # Tabla DynamoDB de conversaciones (clave `id`, TTL en `ttl`). Vacía =
+    # memoria del proceso, que solo sirve en local con una instancia.
+    agente_tabla_conversaciones: str = ""
+    agente_horas_retencion: int = 24
+    # Tope de gasto por conversación, en USD. Reemplaza a `usos_modelo`: ya
+    # no lo cuenta el front, lo lleva el servidor.
+    agente_costo_max_usd: float = 0.50
+    # La analítica del agente va apagada por defecto para no mezclar sus
+    # consultas con las de producción. En el servicio de pruebas se enciende
+    # apuntando ANALITICA_TABLA a una tabla propia.
+    agente_analitica: bool = False
+    # Notas de voz del agente (`POST /v2/chat/voz`, app/agente/voz.py), con
+    # Amazon Transcribe Streaming. No hay español de Colombia: es-US es el
+    # más cercano. El vocabulario personalizado (nombres de loterías y
+    # juegos) lo crea `scripts/vocabulario_voz.py`; sin él "chontico" sale
+    # "chico" o "Cantico". Si no existe en la cuenta o región, se
+    # transcribe sin él (voz.py). Vacío = no usarlo.
+    agente_voz_idioma: str = "es-US"
+    agente_voz_vocabulario: str = "facibot-loterias-es-us"
+    agente_voz_max_segundos: int = 60
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]

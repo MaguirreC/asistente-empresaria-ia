@@ -375,6 +375,9 @@ class Busqueda(NamedTuple):
     encontrada: datetime | None
     sorteos: list[dict]
     dias_consultados: int = 0
+    # Si pidió una fecha sin sorteo: el sorteo SIGUIENTE más cercano, ya
+    # jugado, como (día, sorteos). `sorteos` es el anterior.
+    posterior: tuple[datetime, list[dict]] | None = None
 
 
 def buscar(loteria: str | None, fecha: datetime | None) -> Busqueda:
@@ -414,11 +417,36 @@ def buscar(loteria: str | None, fecha: datetime | None) -> Busqueda:
                 "Resultado de %r encontrado en %s (%s días atrás)",
                 loteria, dia.strftime("%d-%m-%Y"), atras,
             )
-            return Busqueda("ok", loteria, fecha, dia, encontrados, dias_consultados)
+            posterior = _buscar_posterior(loteria, inicio, hoy) if fecha and atras else None
+            return Busqueda(
+                "ok", loteria, fecha, dia, encontrados, dias_consultados, posterior
+            )
 
     if dias_consultados == 0:
         return Busqueda("sin_fuente", loteria, fecha, None, [])
     return Busqueda("no_encontrado", loteria, fecha, None, [], dias_consultados)
+
+
+# Pasó: "el Quindío de hace 8 días" (miércoles 18/11, no juega) respondió el
+# jueves 12/11, el anterior, y no el jueves 19/11, que estaba a un día y era
+# además el último. Por eso, cuando la fecha pedida no tuvo sorteo, también
+# se busca hacia adelante unos días (sin pasar de hoy) y se dan los dos.
+DIAS_HACIA_ADELANTE = 3
+
+
+def _buscar_posterior(loteria: str, pedida: datetime, hoy: datetime):
+    for adelante in range(1, DIAS_HACIA_ADELANTE + 1):
+        dia = pedida + timedelta(days=adelante)
+        if dia.date() > hoy.date():
+            return None
+        try:
+            sorteos = _sorteos_de(dia.strftime("%d-%m-%Y"), dia.date() == hoy.date())
+        except _SinDatos:
+            continue
+        encontrados = [s for s in sorteos if _coincide(loteria, s.get("nombre_loteria", ""))]
+        if encontrados:
+            return dia, encontrados
+    return None
 
 
 DIAS_DE_UNA_SEMANA = 7
@@ -506,6 +534,18 @@ def texto_para_usuario(b: Busqueda) -> str:
 
     cuando = _fecha_legible(b.encontrada, hoy)
     partes = []
+    if _otro_dia(b) and b.posterior:
+        oficial = " y ".join(dict.fromkeys(s.get("nombre_loteria", "") for s in b.sorteos))
+        dia_post, sorteos_post = b.posterior
+        filas = [
+            f"- **{_fecha_legible(dia, hoy)}** — {_linea_usuario(s)}"
+            for dia, sorteos in ((dia_post, sorteos_post), (b.encontrada, b.sorteos))
+            for s in sorteos
+        ]
+        return (
+            f"El {_fecha_legible(b.pedida, hoy)} no hubo sorteo de **{oficial}**. "
+            f"Los más cercanos a esa fecha:\n" + "\n".join(filas)
+        )
     if _otro_dia(b):
         oficial = " y ".join(dict.fromkeys(s.get("nombre_loteria", "") for s in b.sorteos))
         partes.append(
@@ -590,6 +630,61 @@ def coincidencias_chance(jugado: str, ganador: str) -> list[tuple[str, bool]] | 
     return None
 
 
+SIGNOS_ASTRO = (
+    "aries", "tauro", "geminis", "cancer", "leo", "virgo", "libra",
+    "escorpion", "sagitario", "capricornio", "acuario", "piscis",
+)
+
+
+def _sin_tildes(texto: str) -> str:
+    plano = unicodedata.normalize("NFD", (texto or "").lower())
+    return "".join(c for c in plano if unicodedata.category(c) != "Mn").strip()
+
+
+def _comparacion_astro(
+    jugado: str, signo: str | None, nombre: str, cuando: str, ganador: str, signo_ganador: str
+) -> tuple[str, str | None]:
+    """(texto, premio) comparando con las reglas de Astro (`astro.md`).
+
+    Antes se comparaba con las reglas del chance y se respondía "Combinado 4:
+    coincide" a un Astro, que no tiene combinado y donde el signo cuenta.
+    Los premios son excluyentes: solo se reporta el mayor. `premio` es
+    "cifras+signo", "solo_cifras" (acertó cifras sin el signo, o no dijo el
+    signo), "todos" (jugó "Todos los signos": su pago no está confirmado) o
+    None.
+    """
+    encabezado = f"Comparé tu número **{jugado}**" + (
+        f" (signo **{signo.capitalize() if signo != 'todos' else 'Todos los signos'}**)"
+        if signo else ""
+    ) + f" con **{nombre}** del {cuando}, que fue **{ganador}**, signo **{signo_ganador}**:"
+    if not (len(jugado) == 4 and jugado.isdigit() and len(ganador) == 4):
+        return (
+            f"{encabezado}\n- En Astro siempre se juega un número de 4 cifras: "
+            f"no puedo compararlo automáticamente.", None
+        )
+    niveles = (
+        ("Las 4 cifras en orden", jugado == ganador),
+        ("Las 3 últimas cifras en orden", jugado[-3:] == ganador[-3:]),
+        ("Las 2 últimas cifras en orden", jugado[-2:] == ganador[-2:]),
+    )
+    acierto = next((n for n, c in niveles if c), None)
+    if acierto is None:
+        return f"{encabezado}\n- No coincide en las cifras que dan premio.", None
+    lineas = [f"- {acierto}: ✅ **coincide**"]
+    if signo is None:
+        lineas.append(
+            f"- Signo: para el premio también debe coincidir; el ganador fue "
+            f"**{signo_ganador}**. Revisa el de tu tiquete."
+        )
+        return f"{encabezado}\n" + "\n".join(lineas), "solo_cifras"
+    if signo == "todos":
+        lineas.append("- Signo: jugaste **Todos los signos**, que incluye el ganador.")
+        return f"{encabezado}\n" + "\n".join(lineas), "todos"
+    mismo = signo == _sin_tildes(signo_ganador)
+    lineas.append(f"- Signo: {'✅ **coincide**' if mismo else 'no coincide'}")
+    return f"{encabezado}\n" + "\n".join(lineas), ("cifras+signo" if mismo else None)
+
+
 def _misma_serie(jugada: str, ganadora: str) -> bool | None:
     """Si la serie coincide ("03" y "003" son la misma). None si la ganadora
     no es una serie numérica (Astro trae el signo, otros traen "*")."""
@@ -599,7 +694,8 @@ def _misma_serie(jugada: str, ganadora: str) -> bool | None:
 
 
 def texto_comparacion(
-    jugado: str, busquedas: list[Busqueda], serie: str | None = None
+    jugado: str, busquedas: list[Busqueda], serie: str | None = None,
+    signo: str | None = None,
 ) -> str | None:
     """Compara el número del usuario (y su serie, si la dio) con los
     resultados ya mostrados, y cierra con UNA sola conclusión. None si no hay
@@ -612,18 +708,33 @@ def texto_comparacion(
     hoy = datetime.now(BOGOTA)
     partes = []
     chance = billete_mayor = solo_numero = False
+    # Si la fecha pedida no tuvo sorteo se mostraron los dos más cercanos (el
+    # siguiente y el anterior): se compara con los dos. Pasó: el 5130 era el
+    # ganador del jueves 19/11, se comparó solo con el del 12/11 y la
+    # respuesta fue "no tuvo premio".
     sorteos = [
-        (s, _fecha_legible(b.encontrada, hoy))
+        (s, _fecha_legible(dia, hoy))
         for b in busquedas if b.estado == "ok"
-        for s in b.sorteos
+        for dia, del_dia in ((b.posterior or (None, [])), (b.encontrada, b.sorteos))
+        for s in del_dia
     ]
     if not sorteos:
         return None
     tuyo = f"**{jugado}**" + (f" con serie **{serie}**" if serie else "")
+    astro_premios: list[str] = []
     for s, cuando in sorteos:
         nombre = s.get("nombre_loteria") or "Sin nombre"
         ganador = (s.get("numero_ganador") or "").strip()
         serie_ganadora = (s.get("serie") or "").strip()
+        if "ASTRO" in nombre.upper():
+            # En Astro el campo `serie` trae el signo ganador.
+            texto, premio = _comparacion_astro(
+                jugado, signo, nombre, cuando, ganador, serie_ganadora
+            )
+            partes.append(texto)
+            if premio:
+                astro_premios.append(premio)
+            continue
         modalidades = coincidencias_chance(jugado, ganador)
         if modalidades is None:
             partes.append(
@@ -654,6 +765,28 @@ def texto_comparacion(
         )
 
     cierre = []
+    solo_astro = all("ASTRO" in (s.get("nombre_loteria") or "").upper() for s, _ in sorteos)
+    if "cifras+signo" in astro_premios:
+        cierre.append(
+            "En Astro, con las cifras y el signo que coinciden, **tiene premio** "
+            "(se paga solo el mayor nivel que acierte). Confírmalo con tu "
+            "tiquete; el premio se cobra en un punto de venta."
+        )
+    if "todos" in astro_premios:
+        cierre.append(
+            "Con **Todos los signos**, el número coincide, pero cuánto paga un "
+            "premio jugado así no lo tengo confirmado: consúltalo con servicio "
+            "al cliente."
+        )
+    if "solo_cifras" in astro_premios:
+        cierre.append(
+            "Las cifras coinciden; si el signo de tu tiquete es el ganador, "
+            "tiene premio."
+        )
+    if solo_astro:
+        if not astro_premios:
+            cierre.append("En Astro, con esas reglas no tuvo premio.")
+        return "\n\n".join(partes + cierre)
     if billete_mayor:
         cierre.append(
             "Si es un billete de lotería, **coincide en número y serie con el "
@@ -712,6 +845,13 @@ def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> 
         if _otro_dia(b)
         else ""
     )
+    if _otro_dia(b) and b.posterior:
+        dia_post, sorteos_post = b.posterior
+        aviso += (
+            f"El SIGUIENTE más cercano, ya jugado, fue el "
+            f"{_fecha_legible(dia_post, hoy)}: "
+            + "; ".join(_premio(s) for s in sorteos_post) + ". Da los dos.\n"
+        )
     titulo = (
         f"Resultados del {_fecha_legible(b.encontrada, hoy)} ({len(b.sorteos)} sorteos)."
         if not loteria

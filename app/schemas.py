@@ -85,6 +85,41 @@ class ChatRequest(BaseModel):
     sesion_id: str | None = None
 
 
+class ChatAgenteRequest(BaseModel):
+    """Cuerpo de `POST /v2/chat` (agente, en desarrollo).
+
+    A diferencia de `/chat`, el historial NO viaja: lo guarda el servidor.
+    El front manda solo el mensaje nuevo y el `conversacion_id` que recibió
+    en el primer turno (evento `conversacion`).
+    """
+    mensaje: str = Field(..., min_length=1, max_length=2000)
+
+    # Solo ids de la web. Sin este patrón, alguien podría mandar el id de una
+    # conversación de otro canal (p. ej. `wa:<teléfono>`) y continuarla. Los
+    # ids web son 128 bits al azar: adivinar uno ajeno no es factible.
+    conversacion_id: str | None = Field(default=None, pattern=r"^web:[0-9a-f]{32}$")
+
+    contexto: Contexto | None = None
+    autenticado: bool = False
+    sesion_id: str | None = None
+
+
+class ChatVozRequest(BaseModel):
+    """Cuerpo de `POST /v2/chat/voz`: una nota de voz en vez de texto.
+
+    El audio va en base64 dentro del JSON (y no como multipart) para que la
+    petición sea igual a la de `/v2/chat`. WAV PCM de 16 bits, mono, de 8 a
+    48 kHz y hasta `AGENTE_VOZ_MAX_SEGUNDOS` (60 s a 48 kHz son ~7,7 MB en
+    base64). Ver app/agente/voz.py.
+    """
+    audio_base64: str = Field(..., min_length=1, max_length=8_000_000)
+    formato: Literal["wav"] = "wav"
+    conversacion_id: str | None = Field(default=None, pattern=r"^web:[0-9a-f]{32}$")
+    contexto: Contexto | None = None
+    autenticado: bool = False
+    sesion_id: str | None = None
+
+
 class OpcionMenu(BaseModel):
     """Una opción rápida del menú inicial.
 

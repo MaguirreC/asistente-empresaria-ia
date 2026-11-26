@@ -11,6 +11,63 @@ hay que resolver con el negocio.
    ¿Qué pasa si se quiere pagar con cupón un carrito mixto? ¿El cupón solo
    sirve si el carrito tiene únicamente ese producto?
 
+- **Astro: ¿se le aplica IVA y retención como al chance?** En chance el
+  premio se calcula sobre la apuesta sin IVA (÷ 1,19) y se retiene el 20 %
+  sobre el umbral (`/chance/premio-config`). `astro.md` solo dice "42.000
+  veces lo apostado". Mientras no se sepa, el agente da el valor bruto del
+  plan y avisa de la retención sin calcularla (`app/agente/premios_astro.py`).
+- **Chance Combinado 3 cifras: verificar en el simulador.** Directo 4 y 3,
+  Combinado 4, Pata y Uña ya se compararon con el simulador de la pantalla;
+  Combinado 3 no. Con $1.000 la calculadora del agente da $69.748.
+
+- **Astro con signo "Todos": ¿qué paga?** Confirmado en la pantalla (25 nov
+  2026) que existe y que cuesta el valor elegido, no 12 veces (`astro.md`).
+  Falta saber el premio: ¿el plan de premios de `astro.md` aplica igual, se
+  paga distinto, o el acierto de las 4 cifras con cualquier signo paga como
+  "4 cifras + signo"? Mientras no se sepa, el asistente no debe prometer un
+  premio para "Todos".
+
+### Salidas de la revisión de analítica (20–25 nov 2026)
+
+Preguntas reales que el asistente no supo responder o respondió mal. Mientras
+no se resuelvan, el asistente dice que no tiene el dato y remite a servicio al
+cliente.
+
+2. **Promociones vigentes (el tema más preguntado).** Llegan usuarios por:
+   la **rifa del televisor** ("me inscribí y no recibí el número para
+   participar"), un **bono de $2.000 por registrarse** (algunos citan "hasta
+   $200.000 por registrarte"), un **cupón de $2.000 para chance** por haber
+   jugado (incluido "por hacer un Chance Millonario") y la **promo
+   "aguinaldaza" hasta el 28 de noviembre**. Para cada una: ¿cómo se
+   participa o se reclama, qué condiciones tiene, hasta cuándo va, llega
+   como código o como cupón? Hoy `promociones-y-bonos.md` solo explica la
+   diferencia código/cupón y remite a servicio al cliente. Ojo: las
+   promociones cambian seguido; si se documentan, conviene que el área
+   comercial las mantenga desde el panel admin.
+3. **Giros, subsidios y "adulto mayor".** Varias personas preguntan si
+   tienen un giro o un subsidio del gobierno (Colombia Mayor) y cuándo pagan.
+   ¿Facilísimo o los puntos físicos de Red de Servicios del Quindío pagan
+   giros o subsidios? ¿Cómo se consulta? Si no, ¿a dónde se les remite?
+4. **¿Hay app para descargar?** ¿O solo es la página web? Si hay, ¿en qué
+   tiendas y con qué nombre?
+5. **Registro que no se puede finalizar.** Varios usuarios dicen que "no sale
+   el botón de finalizar registro" o que "le pide un código opcional" (campo
+   referido). ¿Es obligatorio en algún caso? ¿Qué causa que el botón no
+   aparezca (algún campo mal diligenciado)?
+6. **Activación de la cuenta.** "El correo de activación llega pero el enlace
+   no funciona" y "Usuario inactivo apenas me registré". ¿El enlace vence?
+   ¿Se puede pedir el reenvío desde la página o solo por servicio al
+   cliente?
+7. **"Mi número de identificación no existe" al apostar** (sobre todo Baloto
+   / Betplay) estando ya registrado. ¿Qué lo causa y qué debe hacer el
+   usuario?
+8. **Nequi.** ¿Se puede pagar o recargar con Nequi (por PSE u otra vía)?
+9. **Betplay.** Monto mínimo y máximo de recarga, y si "la transacción no
+   pudo ser realizada" en Betplay tiene una causa típica.
+10. **Compra pendiente que no se puede pagar.** Un usuario armó el carrito,
+   se devolvió, la compra quedó "pendiente" y al pulsarla lo manda al chat.
+   ¿Cómo se paga o se cancela una compra pendiente? (posible bug del front).
+
 ## 🟢 Revisión periódica
 
 14. **Umbral de retención ($2.513.952).** Está atado a UVT y **cambia cada año**.

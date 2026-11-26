@@ -3,17 +3,21 @@
 Recoge, en este orden:
 
     cuántas apuestas (1 a 5) -> por cada una: 5 números (1-43) + superbalota
-    (1-16) -> ¿juegas Revancha? (una sola vez, para todo el tiquete)
+    (1-16) + ¿con Revancha?
 
 y termina devolviéndole al front un formulario con todo listo para mapear.
 
 Igual que MiLoto: un tiquete admite **hasta 5 apuestas**, cada una con sus
 propios números y su propia superbalota — confirmado con el negocio (el
 documento de conocimiento no lo decía explícito, a diferencia de MiLoto).
-Revancha, en cambio, **no es por apuesta**: se juega una sola vez por
-tiquete, por $3.000 adicionales en total, sin importar cuántas apuestas haya
-— coincide con `/baloto/reglas`, donde el addon REVANCHA trae
-`"maxBoards": 1` a diferencia del juego principal (`"maxBoards": 5`).
+
+Revancha es **por apuesta**: cada una puede llevarla o no, y la que la lleva
+suma $3.000 ($9.000 en total). Antes se preguntaba una sola vez y se cobraba
+una sola vez por tiquete, deducido de `/baloto/reglas` (el addon REVANCHA
+trae `"maxBoards": 1`), pero la pantalla real lo contradice (captura del 25
+nov 2026: dos apuestas con Revancha, $9.000 cada una, total $18.000) y el
+negocio confirmó que cada apuesta puede llevar Revancha o no. `baloto.md`
+también dice "Baloto + Revancha: $9.000".
 
 Los números "al azar" salen del propio backend de ventas
 (`tools/numeros_aleatorios.py`), no de este servicio: así el número que arma
@@ -151,20 +155,21 @@ def _paso_superbalota(indice: int, numeros: list[str]) -> Paso:
     )
 
 
-# --- Paso 4: Revancha, una sola vez por todo el tiquete ----------------------
+# --- Paso 4: Revancha, apuesta por apuesta -----------------------------------
 
 
-def _paso_revancha() -> Paso:
+def _paso_revancha(indice: int, cantidad: int) -> Paso:
     pares = [
-        (f"Sí, jugar Revancha también (+{formatear_pesos(VALOR_REVANCHA)})", True),
+        (f"Sí, con Revancha (+{formatear_pesos(VALOR_REVANCHA)})", True),
         ("No, solo Baloto", False),
     ]
+    cual = f" la apuesta #{indice}" if cantidad > 1 else ""
     return Paso(
-        id="revancha",
+        id=f"revancha_{indice}",
         pregunta=(
-            "¿Quieres jugar también Revancha? Participas con los mismos "
+            f"¿Juegas{cual} también con Revancha? Participa con los mismos "
             f"números en un acumulado aparte, por {formatear_pesos(VALOR_REVANCHA)} "
-            "más — una sola vez, sin importar cuántas apuestas hayas hecho."
+            "más."
         ),
         opciones=tuple(etiqueta for etiqueta, _ in pares),
         interpretar=lambda texto: elegir_de(texto, pares),
@@ -184,27 +189,32 @@ def _siguiente_paso(datos: dict) -> Paso | None:
             return _paso_numeros(i, cantidad)
         if f"superbalota_{i}" not in datos:
             return _paso_superbalota(i, datos[f"numeros_{i}"])
-    if "revancha" not in datos:
-        return _paso_revancha()
+        if f"revancha_{i}" not in datos:
+            return _paso_revancha(i, cantidad)
     return None
 
 
 def _apuestas(datos: dict) -> list[dict]:
     return [
-        {"numeros": datos[f"numeros_{i}"], "superbalota": datos[f"superbalota_{i}"]}
+        {
+            "numeros": datos[f"numeros_{i}"],
+            "superbalota": datos[f"superbalota_{i}"],
+            "revancha": datos[f"revancha_{i}"],
+            "valor": VALOR_BALOTO + (VALOR_REVANCHA if datos[f"revancha_{i}"] else 0),
+        }
         for i in range(1, datos["cantidad"] + 1)
     ]
 
 
 def _valor_total(datos: dict) -> int:
-    return VALOR_BALOTO * datos["cantidad"] + (VALOR_REVANCHA if datos["revancha"] else 0)
+    return sum(a["valor"] for a in _apuestas(datos))
 
 
 def _formulario(datos: dict) -> dict:
+    # `revancha` va en cada apuesta, no en el tiquete: cada una la lleva o no.
     return {
         "producto": "baloto",
         "apuestas": _apuestas(datos),
-        "revancha": datos["revancha"],
         "valor": _valor_total(datos),
     }
 
@@ -212,13 +222,12 @@ def _formulario(datos: dict) -> dict:
 def _resumen(datos: dict) -> str:
     detalle = "\n".join(
         f"• {', '.join(a['numeros'])} — Superbalota {a['superbalota']}"
+        f"{' + Revancha' if a['revancha'] else ''} — {formatear_pesos(a['valor'])}"
         for a in _apuestas(datos)
     )
-    revancha = "Sí" if datos["revancha"] else "No"
     return (
         "¡Listo! Así queda tu Baloto:\n\n"
         f"{detalle}\n\n"
-        f"• **Revancha:** {revancha}\n"
         f"• **Total:** {formatear_pesos(_valor_total(datos))}\n\n"
         "Te lo dejo cargado en la pantalla de Baloto para que lo revises y "
         "confirmes la compra. 👇\n\n"

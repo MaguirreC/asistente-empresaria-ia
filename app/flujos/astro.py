@@ -43,6 +43,10 @@ from app.tools.loterias import BOGOTA
 VALOR_MINIMO = 500
 VALOR_MAXIMO = 10_000
 
+# Lo dice la pantalla real de Astro: "Máximo 4 apuestas por transacción".
+# Al llegar a la cuarta ya no se pregunta "¿otra apuesta?": el flujo termina.
+MAXIMO_APUESTAS = 4
+
 # La tercera etiqueta NO repite "Sol" ni "Luna": si lo hiciera, escribir
 # "luna" quedaría ambiguo entre esta opción y "Astro Luna" (las dos
 # contendrían la palabra), y `elegir_de` prefiere no adivinar antes que
@@ -239,7 +243,8 @@ def _paso_continuar(indice: int) -> Paso:
         id=f"continuar_{indice}",
         pregunta=(
             "¿Quieres agregar otra apuesta — otro número, otro signo y otro "
-            "valor — en el mismo sorteo?"
+            "valor — en el mismo sorteo? "
+            f"(Puedes llevar hasta {MAXIMO_APUESTAS} por compra; vas en {indice}.)"
         ),
         opciones=tuple(etiqueta for etiqueta, _ in pares),
         interpretar=lambda texto: elegir_de(texto, pares),
@@ -262,6 +267,8 @@ def _siguiente_paso(datos: dict) -> Paso | None:
             return _paso_signo(indice)
         if f"valor_{indice}" not in datos:
             return _paso_valor(indice, datos[f"numero_{indice}"], datos[f"signo_{indice}"])
+        if indice >= MAXIMO_APUESTAS:
+            return None
         if f"continuar_{indice}" not in datos:
             return _paso_continuar(indice)
         if not datos[f"continuar_{indice}"]:

@@ -137,6 +137,8 @@ _POR_DOCUMENTO: dict[str, tuple[str | None, str]] = {
     "colillas": (None, "colillas"),
     "cupones": (None, "cupones"),
     "codigos-promocionales": (None, "promociones"),
+    "promociones-y-bonos": (None, "promociones"),
+    "betplay": (None, "betplay"),
     "horarios-y-loterias": (None, "loterias"),
     "calendario-loterias-tradicionales": (None, "loterias"),
     "legal-y-juego-responsable": (None, "legal"),

@@ -151,6 +151,12 @@
     padding: 0 22px; font-weight: 600; cursor: pointer;
   }
   #enviar:disabled { opacity: .4; cursor: default; }
+  #microfono {
+    background: var(--panel); color: var(--texto); border: 1px solid var(--borde);
+    border-radius: 10px; padding: 0 14px; font-size: 18px; cursor: pointer;
+  }
+  #microfono[hidden] { display: none; }
+  #microfono.grabando { border-color: #e5484d; background: #e5484d22; }
   .ayuda { max-width: 760px; margin: 8px auto 0; font-size: 12px; color: var(--tenue); }
 </style>
 </head>
@@ -188,6 +194,11 @@
       </label>
     </span>
     <span class="simulador">
+      <label title="Usa /v2/chat (agente, en desarrollo). Necesita AGENTE_ACTIVO=true">
+        <input type="checkbox" id="modo-agente"> 🤖 Agente (v2)
+      </label>
+    </span>
+    <span class="simulador">
       📍 Página simulada:
       <select id="pagina">
         <option value="">ninguna</option>
@@ -214,6 +225,7 @@
   </div>
   <div class="barra">
     <textarea id="entrada" rows="1" placeholder="Escribe tu pregunta…"></textarea>
+    <button id="microfono" title="Nota de voz (solo modo agente): pulsa para grabar y otra vez para enviar" hidden>🎤</button>
     <button id="enviar">Enviar</button>
   </div>
   <div class="ayuda">Enter envía · Shift+Enter salta de línea</div>
@@ -258,6 +270,17 @@ function estaAutenticado() { return autenticadoCheck.checked; }
 // mezclar dos menús distintos en el mismo historial.
 autenticadoCheck.onchange = () => {
   sessionStorage.setItem('autenticado', autenticadoCheck.checked ? '1' : '0');
+  location.reload();
+};
+
+// Bot actual (/chat) o agente (/v2/chat). En modo agente el historial lo
+// guarda el servidor: solo se manda el mensaje y el id de conversación.
+const agenteCheck = document.getElementById('modo-agente');
+agenteCheck.checked = sessionStorage.getItem('agente') === '1';
+function modoAgente() { return agenteCheck.checked; }
+let conversacionId = null;
+agenteCheck.onchange = () => {
+  sessionStorage.setItem('agente', agenteCheck.checked ? '1' : '0');
   location.reload();
 };
 
@@ -368,6 +391,39 @@ function tarjetaFormulario(formulario) {
   chat.scrollTop = chat.scrollHeight;
 }
 
+// Agente (v2): todas las compras listas de la conversación, no solo la del
+// último mensaje. El front real lo usaría como carrito.
+function tarjetaCarrito(carrito) {
+  const envoltura = document.createElement('div');
+  envoltura.className = 'formulario';
+  const titulo = document.createElement('b');
+  titulo.textContent = '🛒 Carrito para el front — ' + carrito.length +
+    (carrito.length === 1 ? ' compra' : ' compras');
+  const cuerpo = document.createElement('pre');
+  cuerpo.textContent = JSON.stringify(carrito, null, 2);
+  envoltura.appendChild(titulo);
+  envoltura.appendChild(cuerpo);
+  hilo.appendChild(envoltura);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// Agente (v2): la persona pidió pagar. El front real llenaría su carrito
+// (CartService.updateCart) y abriría el modal "Carrito de Compras".
+function tarjetaPago(pago) {
+  const envoltura = document.createElement('div');
+  envoltura.className = 'formulario';
+  const titulo = document.createElement('b');
+  titulo.textContent = '💳 Abrir modal de pago — ' + pago.carrito.length +
+    (pago.carrito.length === 1 ? ' compra' : ' compras') + ', total $' +
+    pago.total.toLocaleString('es-CO');
+  const cuerpo = document.createElement('pre');
+  cuerpo.textContent = JSON.stringify(pago, null, 2);
+  envoltura.appendChild(titulo);
+  envoltura.appendChild(cuerpo);
+  hilo.appendChild(envoltura);
+  chat.scrollTop = chat.scrollHeight;
+}
+
 // El front REAL llevaría al usuario a la pantalla del módulo. Aquí solo se
 // simula, porque este banco de pruebas no tiene las rutas de la web.
 function botonNavegacion(destino) {
@@ -412,15 +468,15 @@ function cargarBienvenida() {
     .catch(() => { /* si falla, queda el texto de ayuda de siempre */ });
 }
 
-async function mandar(textoBoton = null, accion = null, contextoForzado = null) {
-  const texto = textoBoton || entrada.value.trim();
+async function mandar(textoBoton = null, accion = null, contextoForzado = null, audioBase64 = null) {
+  const texto = audioBase64 ? '🎤 Nota de voz…' : (textoBoton || entrada.value.trim());
   if (!texto || ocupado) return;
 
   ocupado = true;
   enviar.disabled = true;
-  if (!textoBoton) { entrada.value = ''; entrada.style.height = 'auto'; }
+  if (!textoBoton && !audioBase64) { entrada.value = ''; entrada.style.height = 'auto'; }
 
-  burbuja('user', texto);
+  const cajaUsuario = burbuja('user', texto);
   mensajes.push({ role: 'user', content: texto });
 
   const caja = burbuja('assistant');
@@ -431,18 +487,40 @@ async function mandar(textoBoton = null, accion = null, contextoForzado = null) 
   // canceló) y hay que dejar de mandarlo.
   let recibioFlujo = false;
   try {
-    const r = await fetch('/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: mensajes,
-        action: accion,
-        contexto: contextoForzado || contextoActual(),
-        autenticado: estaAutenticado(),
-        flujo: flujoActual,
-        usos_modelo: usosModelo,
-      }),
-    });
+    const r = audioBase64
+      ? await fetch('/v2/chat/voz', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audio_base64: audioBase64,
+            conversacion_id: conversacionId,
+            contexto: contextoForzado || contextoActual(),
+            autenticado: estaAutenticado(),
+          }),
+        })
+      : modoAgente()
+      ? await fetch('/v2/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mensaje: texto,
+            conversacion_id: conversacionId,
+            contexto: contextoForzado || contextoActual(),
+            autenticado: estaAutenticado(),
+          }),
+        })
+      : await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: mensajes,
+            action: accion,
+            contexto: contextoForzado || contextoActual(),
+            autenticado: estaAutenticado(),
+            flujo: flujoActual,
+            usos_modelo: usosModelo,
+          }),
+        });
     if (!r.ok) throw new Error('HTTP ' + r.status);
 
     const lector = r.body.getReader();
@@ -463,7 +541,12 @@ async function mandar(textoBoton = null, accion = null, contextoForzado = null) 
         if (!linea) continue;
         const evento = JSON.parse(linea.slice(6));
 
-        if (evento.delta) {
+        if (evento.conversacion) {
+          conversacionId = evento.conversacion;
+        } else if (evento.transcripcion) {
+          // Lo que se entendió de la nota de voz pasa a ser el mensaje.
+          cajaUsuario.textContent = '🎤 ' + evento.transcripcion;
+        } else if (evento.delta) {
           acumulado += evento.delta;
           pintar(caja, acumulado);
           chat.scrollTop = chat.scrollHeight;
@@ -481,6 +564,9 @@ async function mandar(textoBoton = null, accion = null, contextoForzado = null) 
           chat.scrollTop = chat.scrollHeight;
         } else if (evento.usage) {
           sumarGasto(evento.usage.costo_usd);
+          if (evento.usage.modelo) {
+            document.getElementById('modelo').textContent = evento.usage.modelo;
+          }
           usosModelo += 1;
         } else if (evento.opciones) {
           botonesMenu(evento.opciones);
@@ -491,6 +577,10 @@ async function mandar(textoBoton = null, accion = null, contextoForzado = null) 
           recibioFlujo = true;
         } else if (evento.formulario) {
           tarjetaFormulario(evento.formulario);
+        } else if (evento.carrito) {
+          tarjetaCarrito(evento.carrito);
+        } else if (evento.pago) {
+          tarjetaPago(evento.pago);
         } else if (evento.sugerencia_accion) {
           botonSugerencia(evento.sugerencia_accion);
         } else if (evento.navegacion) {
@@ -533,7 +623,86 @@ entrada.addEventListener('input', () => {
   entrada.style.height = Math.min(entrada.scrollHeight, 160) + 'px';
 });
 entrada.focus();
-cargarBienvenida();
+// El agente no tiene menú de bienvenida: la conversación la abre el usuario.
+if (!modoAgente()) cargarBienvenida();
+
+// --- Notas de voz (agente) ---------------------------------------------
+// Graba con Web Audio y arma un WAV PCM de 16 bits, mono, a 16 kHz: el
+// formato que espera POST /v2/chat/voz (Amazon Transcribe lo lee directo,
+// sin convertir en el servidor). MediaRecorder no sirve: Chrome graba WebM.
+const microfono = document.getElementById('microfono');
+microfono.hidden = !modoAgente();
+const FRECUENCIA_WAV = 16000;
+const MAX_SEGUNDOS_VOZ = 60;
+let grabacion = null;
+
+microfono.onclick = async () => {
+  if (grabacion) { terminarGrabacion(); return; }
+  if (ocupado) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new AudioContext();
+    const fuente = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const trozos = [];
+    proc.onaudioprocess = e => trozos.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    fuente.connect(proc);
+    proc.connect(ctx.destination);
+    grabacion = {
+      stream, ctx, proc, trozos,
+      tope: setTimeout(terminarGrabacion, MAX_SEGUNDOS_VOZ * 1000),
+    };
+    microfono.textContent = '⏹';
+    microfono.classList.add('grabando');
+  } catch (e) {
+    alert('No se pudo usar el micrófono: ' + e.message);
+  }
+};
+
+function terminarGrabacion() {
+  const g = grabacion;
+  grabacion = null;
+  clearTimeout(g.tope);
+  g.proc.disconnect();
+  g.stream.getTracks().forEach(t => t.stop());
+  const frecuenciaOriginal = g.ctx.sampleRate;
+  g.ctx.close();
+  microfono.textContent = '🎤';
+  microfono.classList.remove('grabando');
+
+  const largo = g.trozos.reduce((n, t) => n + t.length, 0);
+  const muestras = new Float32Array(largo);
+  let pos = 0;
+  for (const t of g.trozos) { muestras.set(t, pos); pos += t.length; }
+  mandar(null, null, null, wavBase64(muestras, frecuenciaOriginal));
+}
+
+// Float32 a la frecuencia del micrófono -> WAV 16 bits mono a 16 kHz, en base64.
+function wavBase64(muestras, frecuenciaOriginal) {
+  const razon = frecuenciaOriginal / FRECUENCIA_WAV;
+  const n = Math.floor(muestras.length / razon);
+  const datos = new DataView(new ArrayBuffer(44 + n * 2));
+  const texto = (off, s) => [...s].forEach((c, i) => datos.setUint8(off + i, c.charCodeAt(0)));
+  texto(0, 'RIFF'); datos.setUint32(4, 36 + n * 2, true); texto(8, 'WAVE');
+  texto(12, 'fmt '); datos.setUint32(16, 16, true); datos.setUint16(20, 1, true);
+  datos.setUint16(22, 1, true); datos.setUint32(24, FRECUENCIA_WAV, true);
+  datos.setUint32(28, FRECUENCIA_WAV * 2, true); datos.setUint16(32, 2, true);
+  datos.setUint16(34, 16, true); texto(36, 'data'); datos.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    // Promedio del tramo: submuestreo simple, suficiente para voz.
+    const desde = Math.floor(i * razon), hasta = Math.floor((i + 1) * razon);
+    let suma = 0;
+    for (let j = desde; j < hasta; j++) suma += muestras[j];
+    const v = Math.max(-1, Math.min(1, suma / Math.max(1, hasta - desde)));
+    datos.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7FFF, true);
+  }
+  const bytes = new Uint8Array(datos.buffer);
+  let binario = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binario);
+}
 </script>
 </body>
 </html>

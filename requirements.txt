@@ -10,3 +10,6 @@ python-dotenv==1.0.1
 httpx==0.28.1
 # Base de zonas horarias IANA: Windows no la trae y zoneinfo la necesita
 tzdata==2024.2
+# Notas de voz del agente (Amazon Transcribe Streaming, app/agente/voz.py).
+# boto3 no trae el cliente de streaming.
+amazon-transcribe==0.6.4

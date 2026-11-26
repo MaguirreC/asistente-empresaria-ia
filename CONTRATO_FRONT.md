@@ -39,6 +39,9 @@ cuelgan de esa base.
 - ⚠️ **`usos_modelo` es obligatorio de implementar, no opcional.** Sin él, el
   límite de conversación no se activa nunca — ver la nota en la **sección 4**
   y el checklist (**sección 10**).
+- 🚧 **En desarrollo: `POST /v2/chat`**, el agente conversacional (sin menús
+  ni flujos, con memoria en el servidor, carrito y pago). No está en
+  producción todavía; su contrato está en **`CONTRATO_FRONT_AGENTE.md`**.
 
 ---
 
@@ -787,14 +790,14 @@ data: {"done": true}
 ```
 
 Con Doble Play Regional es igual, salvo `"producto": "doble_play_regional"` y
-`"valor": 4000`.
+`"valor": 4500`.
 
 | Campo | Qué es |
 |---|---|
 | `loterias` | **Lista de 2 objetos**, no nombres — mismo criterio que Chance (7.4): mapea por `codigo` o `id`, nunca por `nombre` |
 | `loterias[].nombre` | ⚠️ En Doble Play puede venir **igual al `nombreCorto`** (`"DOMA"`, `"CAFD"`...): ese endpoint no siempre trae el nombre completo, y el asistente no lo inventa |
 | `numeros` | **Lista de exactamente 5** strings de 4 dígitos cada uno |
-| `valor` | Fijo — $6.000 en Chance Millonario, $4.000 en Doble Play Regional. No lo eligió el usuario |
+| `valor` | Fijo — $6.000 en Chance Millonario, $4.500 en Doble Play Regional. No lo eligió el usuario |
 
 > **Estos dos flujos no tienen paso de fecha.** El endpoint que trae las
 > loterías siempre devuelve las de HOY — no hay opción de armar la apuesta
@@ -810,20 +813,24 @@ Los números "al azar" de estos dos salen del propio backend de ventas
 generador que usa la pantalla real, no algo que este servicio inventa.
 
 **Baloto** deja hacer **hasta 5 apuestas** en un mismo tiquete (igual que
-MiLoto), cada una con sus propios 5 números y su propia Superbalota. Revancha
-es distinto: se pregunta **una sola vez para todo el tiquete**, no por
-apuesta — coincide con el backend real (`/baloto/reglas`: el juego principal
-admite hasta 5 "boards", pero el addon Revancha admite máximo 1):
+MiLoto), cada una con sus propios 5 números, su propia Superbalota y **su
+propia Revancha**: cada apuesta la lleva o no (así funciona la pantalla real;
+confirmado con el negocio el 25 nov 2026). La que lleva Revancha cuesta
+$9.000 ($6.000 + $3.000); la que no, $6.000.
+
+> ⚠️ **Cambió el 25 nov 2026.** Antes `revancha` era un solo campo para todo
+> el tiquete y se cobraba una vez (se había deducido de `/baloto/reglas`, que
+> trae el addon Revancha con `maxBoards: 1`). La pantalla real la cobra por
+> apuesta, así que ahora va dentro de cada apuesta.
 
 ```
-data: {"delta": "¡Listo! Así queda tu Baloto:\n\n• 05, 12, 23, 34, 43 — Superbalota 07\n…"}
+data: {"delta": "¡Listo! Así queda tu Baloto:\n\n• 06, 09, 17, 18, 20 — Superbalota 05 + Revancha — $9.000\n…"}
 data: {"formulario": {
   "producto": "baloto",
   "apuestas": [
-    { "numeros": ["05", "12", "23", "34", "43"], "superbalota": "07" },
-    { "numeros": ["35", "01", "12", "15", "28"], "superbalota": "09" }
+    { "numeros": ["06", "09", "17", "18", "20"], "superbalota": "05", "revancha": true,  "valor": 9000 },
+    { "numeros": ["06", "07", "09", "17", "28"], "superbalota": "09", "revancha": false, "valor": 6000 }
   ],
-  "revancha": true,
   "valor": 15000
 }}
 data: {"done": true}
@@ -834,8 +841,9 @@ data: {"done": true}
 | `apuestas` | **Lista de objetos** — una por cada apuesta (entre 1 y 5) |
 | `apuestas[].numeros` | **Lista de exactamente 5** strings de 2 dígitos, del `"01"` al `"43"`, sin repetir dentro de esa apuesta |
 | `apuestas[].superbalota` | String de 2 dígitos, del `"01"` al `"16"` — propia de esa apuesta |
-| `revancha` | `true`/`false` — aplica a **todo el tiquete**, no a una apuesta en particular |
-| `valor` | `6000 × cantidad de apuestas`, más `3000` si `revancha` es `true`. No lo eligió el usuario, es la suma de precios fijos |
+| `apuestas[].revancha` | `true`/`false` — si **esa** apuesta lleva Revancha |
+| `apuestas[].valor` | `6000`, o `9000` si esa apuesta lleva Revancha |
+| `valor` | Total del tiquete: la suma de `apuestas[].valor`. No lo eligió el usuario, es la suma de precios fijos |
 
 > **Baloto no tiene paso de fecha ni deja comprar para varios sorteos
 > seguidos** — el backend real sí lo soporta (`/baloto/reglas` trae
@@ -1283,3 +1291,19 @@ botones de navegación y un contador de costo que muestra qué respuestas fueron
 gratis.
 
 No es el widget real — es para verificar el comportamiento del backend.
+
+---
+
+## 13. `POST /v2/chat` — el agente (en desarrollo)
+
+El agente conversacional (sin menús ni flujos, con memoria en el servidor,
+carrito y pago) tiene su propio contrato: **`CONTRATO_FRONT_AGENTE.md`**.
+
+> ⚠️ Un cambio de ese trabajo afecta **también a `/chat`**: en Baloto la
+> Revancha va por apuesta (§ 7.4.3). El chatbot actual lee `revancha` en la
+> raíz del formulario y la perdería. Ver `CONTRATO_FRONT_AGENTE.md` § 9.1.
+>
+> También cambia un texto de `/chat` (sin cambiar eventos): si la fecha
+> pedida de un resultado no tuvo sorteo, ahora se muestran los dos sorteos
+> más cercanos (el siguiente y el anterior), y el "¿gané?" compara con los
+> dos. Ver `CONTRATO_FRONT_AGENTE.md` § 9.2.
