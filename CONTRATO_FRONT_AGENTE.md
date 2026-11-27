@@ -14,7 +14,13 @@ independiente de `CONTRATO_FRONT.md`, que sigue describiendo `POST /chat`
 > (la Revancha de Baloto, sección 9). Ese sí hay que hacerlo antes, aunque el
 > agente todavía no se integre.
 
-**Últimos cambios (26 nov 2026).** Ninguno cambia eventos ni formatos; sí
+**Últimos cambios (27 nov 2026).** **Astro automático**: si la persona pide
+un Astro al azar, el `formulario` de `astro` llega con `"automatico": true`,
+una sola apuesta sin número ni signo y un solo sorteo. Se mapea al modo
+Automático de la pantalla (sección 5.1 y 6.3). Solo en `/v2/chat`: `/chat` no
+lo manda.
+
+**Cambios del 26 nov 2026.** Ninguno cambia eventos ni formatos; sí
 cambia lo que se ve en el chat:
 
 - Chance sin modalidad dicha queda en **Directo**, y Baloto lleva **Revancha
@@ -174,7 +180,7 @@ chatbot con `/chat` (`CONTRATO_FRONT.md` § 7.4). Se distingue por `producto`:
 | `producto` | Forma | Notas de esta versión |
 |---|---|---|
 | `chance` | § 7.4 | Igual. Si la persona no dice la modalidad, llega en Directo: `"apuestas": {"directo": …}` (5.3) |
-| `astro` | § 7.4.1 | Máximo **4 apuestas**. `signo` puede ser `"todos"` (Todos los signos) |
+| `astro` | § 7.4.1 | Máximo **4 apuestas**. `signo` puede ser `"todos"` (Todos los signos). **Nuevo:** puede venir en modo automático (abajo) |
 | `chance_millonario` | § 7.4.2 | Valor fijo $6.000. Los 5 números nunca se repiten |
 | `doble_play_regional` | § 7.4.2 | Valor fijo **$4.500**. Los 5 números nunca se repiten |
 | `baloto` | § 7.4.3 | ⚠️ **`revancha` y `valor` van en cada apuesta** (sección 9). Por defecto `revancha: true` ($9.000 la apuesta), salvo que la persona diga que no (5.3) |
@@ -201,6 +207,25 @@ Revisando `super-chance.component.ts` vimos que la pantalla lo agrega como
 `productType: 'CHANCE'`, con `product: 2072`, y el valor en `valorDirecto`.
 Así que `valor` → `valorDirecto` y `numero` → `numberApuesta`. Ya existe
 `FILL_SUPER_CHANCE_FORM` para prellenar la pantalla.
+
+**Astro automático.** Cuando la persona pide un Astro al azar ("hazme un
+astro al azar de 2000 para la luna"), el agente usa el modo **Automático**
+de la pantalla: el número y el signo los elige Astro al vender. Llega así:
+
+```json
+{
+  "producto": "astro",
+  "sorteo": "luna",
+  "automatico": true,
+  "apuestas": [{"automatico": true, "numero": null, "signo": null, "valor": 2000}]
+}
+```
+
+Siempre es **una sola apuesta** y **un solo sorteo** (`"sol"` o `"luna"`,
+nunca `"ambos"`), igual que lo permite la pantalla. Si la persona quiere dos,
+llegan como dos compras aparte. Si la persona eligió el signo y solo el
+número va al azar, no es automático: llega como hoy, con el número ya
+elegido.
 
 Las loterías siempre vienen como objeto (`codigo`, `id`, `nombre`,
 `nombreCorto`), tal como las devuelve el backend: mapear por `codigo` o `id`,
@@ -337,7 +362,7 @@ el código:
 |---|---|---|---|
 | `chance` | `CHANCE` | `fecha`, `product` (2033), `lottery`, `valorDirecto`, `valorCombinado`, `valorPata`, `valorUna`, `value`, `numberApuesta`, `latitud`, `longitud` | `lottery` es el objeto completo de `/chance/loterias`, no solo el código. `apuestas.directo` → `valorDirecto`, etc. |
 | `super_chance` | `CHANCE` | Igual que chance, con `product: 2072` y `valor` → `valorDirecto` | Loterías de `codeProducto=2072` |
-| `astro` | `ASTRO` | `sorteos` (los objetos de sorteo de la pantalla), `apuestas[]` (`signo`, `numberApuesta`, `value`, `displayNumber`, `displaySigno`), `cantidadApuestas` | `value` del ítem = valor × número de sorteos. Hay que resolver `sorteo: "sol"/"luna"` al objeto de sorteo y el `signo` (incluido `"todos"`) al valor que usa la pantalla |
+| `astro` | `ASTRO` | `sorteos` (los objetos de sorteo de la pantalla), `apuestas[]` (`signo`, `numberApuesta`, `value`, `isAutomatico`, `displayNumber`, `displaySigno`), `cantidadApuestas` | `value` del ítem = valor × número de sorteos. Hay que resolver `sorteo: "sol"/"luna"` al objeto de sorteo y el `signo` (incluido `"todos"`) al valor que usa la pantalla. **Con `automatico: true`**, igual que el modo Automático de `astro.component.ts`: `numberApuesta: '0'`, `signo: null`, `isAutomatico: true`, `displayNumber: 'automatico'`, `displaySigno: { descripcion: 'automatico' }`, un solo sorteo y `cantidadApuestas: 1`. El backend reconoce la venta automática por el número `"0"` |
 | `chance_millonario` | `CHANCEMILLONARIO` | `parametroId`, `modalidad`, `loterias`, `numero1`…`numero5` | `parametroId` y `modalidad` salen de los parámetros que carga la pantalla |
 | `doble_play_regional` | `DOBLEPLAY` | Igual que Chance Millonario | Ídem |
 | `baloto` / `miloto` | `BALOTO` / `MILOTO` | Como en `mis-apuestas` de cada uno | Baloto: Revancha por apuesta (sección 9) |
@@ -614,6 +639,8 @@ puede quedarse un tiempo como respaldo.
 - [ ] Con `pago`: validar ubicación, reemplazar los ítems del agente,
       `updateCart` por compra, `markBotFlow()`, `openCart()`.
 - [ ] Soportar `super_chance` (valor → `valorDirecto`, `product` 2072).
+- [ ] Astro con `automatico: true` → ítem en modo Automático (número `'0'`,
+      signo `null`, `isAutomatico: true`) (secciones 5.1 y 6.3).
 - [ ] Mapear loterías por `codigo` o `id`.
 - [ ] Mandar `autenticado` y `contexto.modulo` en cada petición.
 - [ ] Notas de voz: botón de micrófono, grabar WAV 16 kHz mono (no

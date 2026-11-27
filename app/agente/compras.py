@@ -55,6 +55,9 @@ PREPARAR_COMPRA = {
         "Súper Chance es su propio producto (\"super_chance\"), no \"chance\". "
         "NO sirve para Paga Más ni Mega Chance.\n"
         "Claves de `datos` por producto (la respuesta te confirma cuáles faltan):\n"
+        "Lotería al azar: manda \"al azar\" y, si la persona la limitó a "
+        "una franja, inclúyela tal cual (\"al azar de la noche\", \"al azar "
+        "de la tarde\", \"al azar de día\").\n"
         "- chance: fecha (omítela si es hoy), loteria, numero, modalidades "
         "(ej. \"Directo, Pata\"; si la persona no la dijo, omítela: queda en "
         "Directo), valor_directo / valor_combinado / valor_pata / valor_una "
@@ -62,7 +65,11 @@ PREPARAR_COMPRA = {
         "- astro: sorteo, y por cada apuesta N=1…4: numero_N, signo_N (uno de "
         "los 12, o \"Todos los signos\", que la pantalla sí admite), valor_N "
         "(máximo 4 apuestas por compra; no mandes continuar_N: se deduce de "
-        "cuántas apuestas mandes)\n"
+        "cuántas apuestas mandes). Si quiere un Astro al azar (no le importa "
+        "el número ni el signo), manda automatico=\"sí\" con sorteo y valor_1, "
+        "sin numero_1 ni signo_1: Astro elige número y signo al vender. Es "
+        "UNA apuesta y UN sorteo (Sol o Luna); para más, una compra por cada "
+        "una (otra `apuesta`)\n"
         f"- chance_millonario: loteria_1, loteria_2, numero_1…numero_5 (4 cifras). "
         f"Valor fijo {formatear_pesos(chance_millonario.VALOR_APUESTA)}: no lo pidas\n"
         f"- doble_play (Regional): loteria_1, loteria_2, numero_1…numero_5 (4 "
@@ -159,23 +166,62 @@ def _resolver_jornada(flujo, datos: dict, paso: Paso, entrada: dict) -> object |
     return encajan[0] if len(encajan) == 1 else None
 
 
-def _loteria_al_azar(flujo, datos: dict, paso: Paso, clave_loteria: str) -> str | None:
+def _franja_pedida(texto: str) -> str | None:
+    """La franja con la que la persona limitó el azar: "una de la noche"."""
+    palabras = _palabras(texto)
+    if palabras & {"noche", "nocturna", "nocturnas", "noches"}:
+        return "noche"
+    for franja in ("mediodia", "manana", "tarde"):
+        if franja in palabras:
+            return franja
+    if palabras & {"dia", "diurna", "diurnas"}:
+        return "dia"
+    return None
+
+
+_FRANJAS_DE_DIA = {"Mañana", "Mediodía", "Tarde"}
+
+
+def _es_de_la_franja(etiqueta: str, franja_cierre: str | None, pedida: str) -> bool:
+    """`franja_cierre`: la jornada de `motor.JORNADAS` (por hora de cierre),
+    o None si el paso no agrupó por jornada."""
+    nombre = _palabras(etiqueta.split(" — ")[0])
+    if pedida == "noche":
+        # Como en la página de resultados: "Noche" son las diarias de noche
+        # (CHONTICO NOCHE, DORADO NOCHE…), no las tradicionales (Medellín,
+        # Risaralda) aunque cierren a las 9:50 p.m.
+        return "noche" in nombre
+    if pedida == "dia":
+        return "noche" not in nombre and ("dia" in nombre or franja_cierre in _FRANJAS_DE_DIA)
+    if "noche" in nombre:
+        return False  # PAISITA NOCHE cierra 5:45 p.m., pero no es "de la tarde"
+    if franja_cierre is None:
+        return True  # sin jornada no se sabe la hora: no se descarta
+    return _palabras(franja_cierre) == {pedida}
+
+
+def _loteria_al_azar(
+    flujo, datos: dict, paso: Paso, clave_loteria: str, pedido: str = ""
+) -> str | None:
     """Una lotería al azar del listado REAL de ese juego, disponible ahora.
 
     La pidió una persona ("escoge las loterías al azar") y el agente le dijo
     que no se podía: las recetas solo tenían número al azar. Se elige entre
     las mismas opciones que ofrecería la pantalla (abiertas, de ese juego, y
     sin repetir la primera lotería), nunca de otro listado.
+
+    Si la persona limitó el azar a una franja ("cualquiera que juegue en la
+    noche"), se elige solo entre esas. Pasó: salió CULONA DIA. Si no hay
+    ninguna abierta de esa franja, devuelve None (no se elige otra).
     """
     if paso.id == clave_loteria:
-        candidatas = list(paso.opciones)
+        candidatas = [(o, None) for o in paso.opciones]
     else:  # paso de jornada: se juntan las loterías de todas las franjas
-        candidatas = []
-        for etiqueta in paso.opciones:
-            siguiente = flujo.siguiente_paso({**datos, paso.id: paso.interpretar(etiqueta)})
-            if siguiente is not None and siguiente.id == clave_loteria:
-                candidatas += list(siguiente.opciones)
-    return random.choice(candidatas) if candidatas else None
+        candidatas = _todas_las_loterias(flujo, datos, paso)
+    pedida = _franja_pedida(pedido)
+    if pedida:
+        candidatas = [(o, f) for o, f in candidatas if _es_de_la_franja(o, f, pedida)]
+    return random.choice(candidatas)[0] if candidatas else None
 
 
 def _todas_las_loterias(flujo, datos: dict, paso: Paso) -> list[tuple[str, str]]:
@@ -331,7 +377,7 @@ def _faltan_loterias(flujo, datos: dict, paso: Paso, entrada: dict, confirmados:
 # no tenga que adivinar llamada tras llamada.
 _CLAVE_CONOCIDA = re.compile(
     r"^(fecha|jornada(_\d+)?|loteria(_\d+)?|numero(_\d+)?|numeros_\d+|modalidades|"
-    r"valor|valor_\w+|sorteo|signo_\d+|continuar_\d+|cantidad|superbalota_\d+|revancha|revancha_\d+|monto)$"
+    r"valor|valor_\w+|sorteo|signo_\d+|continuar_\d+|cantidad|superbalota_\d+|revancha|revancha_\d+|monto|automatico)$"
 )
 
 
@@ -343,7 +389,8 @@ _DATOS_DEL_PRODUCTO: dict[str, str] = {
     "chance": "lotería, número (3 o 4 cifras) y valor (el día se asume hoy y "
               "la modalidad es Directo si no dice otra)",
     "astro": "sorteo (Sol, Luna o los dos) y, por cada apuesta (máximo 4 por "
-             "compra), número de 4 cifras, signo (o todos los signos) y valor",
+             "compra), número de 4 cifras, signo (o todos los signos) y valor. "
+             "Si lo quiere al azar: automatico=\"sí\", un sorteo y el valor",
     # Valor y cantidad salen de la receta para no desincronizarse. Pasó: el
     # agente pedía "el valor de la apuesta" y "números de 3 o 4 cifras" en
     # productos de precio fijo y 4 cifras.
@@ -464,6 +511,34 @@ def preparar(
     return r._replace(confirmados=confirmados)
 
 
+_SI = re.compile(r"^\s*(s[ií]|true|1|yes)\b", re.IGNORECASE)
+_OTRA_APUESTA = re.compile(r"(numero|signo|valor)_([2-9]|\d{2,})")
+
+
+def _astro_automatico(entrada: dict) -> bool:
+    """¿Es un Astro automático? Saca de `entrada` las claves que lo piden.
+
+    Lo es si el agente lo pidió (`automatico` = sí) o si mandó el número al
+    azar sin un signo concreto: "un astro al azar" no es un número inventado
+    por nosotros con un signo que la persona no eligió, es el modo Automático
+    de la pantalla (Astro elige los dos al vender). Con un signo concreto
+    ("al azar con Leo") sigue siendo manual: el número se elige aquí.
+    Solo una apuesta: si trae una segunda, no aplica.
+    """
+    pedido = entrada.pop("automatico", "")
+    if any(_OTRA_APUESTA.fullmatch(k) for k in entrada):
+        return False
+    numero, signo = entrada.get("numero_1", ""), entrada.get("signo_1", "")
+    if signo.strip() and not pide_aleatorio(signo):
+        return False  # eligió el signo: es manual
+    al_azar = pide_aleatorio(numero) and (not signo.strip() or pide_aleatorio(signo))
+    if not (_SI.match(pedido) or al_azar):
+        return False
+    entrada.pop("numero_1", None)
+    entrada.pop("signo_1", None)
+    return True
+
+
 def _preparar(
     producto: str, entrada: dict, autenticado: bool, previos: dict | None, confirmados: dict
 ) -> Resultado:
@@ -481,6 +556,11 @@ def _preparar(
     entrada = {k: str(v) for k, v in (entrada or {}).items()}
     for clave, valor in (previos or {}).items():
         if clave in entrada and pide_aleatorio(entrada[clave]):
+            # Lo que ya salió al azar se mantiene, salvo que ahora la persona
+            # lo limite a una franja que no cumple ("mejor una de la noche").
+            pedida = _franja_pedida(entrada[clave]) if clave.startswith("loteria") else None
+            if pedida and not _es_de_la_franja(valor, None, pedida):
+                continue
             entrada[clave] = valor
     if producto == "baloto" and "revancha" in entrada:
         # "Todas con Revancha": la receta la pregunta por apuesta
@@ -494,6 +574,9 @@ def _preparar(
             entrada.setdefault(f"revancha_{i}", general)
     datos: dict = {}
     notas: list[str] = []
+    if producto == "astro" and _astro_automatico(entrada):
+        datos[astro.AUTOMATICO] = True
+        confirmados[astro.AUTOMATICO] = "sí"
     if producto == "baloto":
         nota = _revancha_por_defecto(entrada, previos or {})
         if nota:
@@ -545,7 +628,8 @@ def _preparar(
             if paso.id.startswith(("jornada", "loteria")):
                 clave_lot = paso.id.replace("jornada", "loteria")
                 if pide_aleatorio(entrada.get(clave_lot, "")):
-                    elegida = _loteria_al_azar(flujo, datos, paso, clave_lot)
+                    elegida = _loteria_al_azar(
+                        flujo, datos, paso, clave_lot, entrada.get(clave_lot, ""))
                     if elegida:
                         # Se reemplaza por la etiqueta exacta: así se resuelve
                         # igual que si la hubiera elegido la persona, y vuelve
@@ -554,6 +638,12 @@ def _preparar(
                         notas.append(
                             f"La lotería `{clave_lot}` se eligió al azar: "
                             f"{elegida.split(' — ')[0]}. Díselo a la persona."
+                        )
+                    elif _franja_pedida(entrada.get(clave_lot, "")):
+                        notas.append(
+                            "No hay ninguna lotería abierta de la franja que pidió "
+                            "la persona: díselo y ofrécele las que siguen abiertas. "
+                            "No elijas una de otra franja."
                         )
 
             if paso.id.startswith("continuar_") and paso.opciones:
@@ -583,7 +673,8 @@ def _preparar(
                 # empareja "la de Bogotá" o "el Chontico" sin preguntar la
                 # franja, que se deduce sola (`_resolver_jornada`).
                 return Resultado(None, None, _faltan_loterias(
-                    flujo, datos, paso, entrada, confirmados) + _aviso_claves(entrada))
+                    flujo, datos, paso, entrada, confirmados) + _aviso_claves(entrada)
+                    + _texto_notas(notas))
 
             if valor is None:
                 opciones = "".join(f"\n- {o}" for o in paso.opciones)

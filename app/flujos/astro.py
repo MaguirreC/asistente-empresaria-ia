@@ -57,6 +57,14 @@ _SORTEOS: tuple[tuple[str, str], ...] = (
     ("Los dos sorteos", "ambos"),
 )
 
+# Astro automático: la pantalla real tiene "Manual / Automático". En
+# automático el número y el signo los elige Astro al vender (el front manda
+# número "0" y signo vacío, y el backend usa la venta automática), y la
+# pantalla solo deja UNA apuesta y UN sorteo. Lo activa solo el agente
+# (`datos["automatico"]`, ver `app/agente/compras.py`): el flujo guiado de
+# /chat no lo ofrece porque el prellenado del front actual no lo sabe mapear.
+AUTOMATICO = "automatico"
+
 _SOLO_SOL = (("Astro Sol — sorteo del día", "sol"),)
 _SOLO_LUNA = (("Astro Luna — sorteo de la noche", "luna"),)
 
@@ -147,8 +155,10 @@ def _aviso_sorteo(sorteos: tuple[tuple[str, str], ...]) -> str:
     return ""
 
 
-def _paso_sorteo() -> Paso:
+def _paso_sorteo(automatico: bool = False) -> Paso:
     sorteos = _sorteos_disponibles()
+    if automatico:
+        sorteos = tuple(s for s in sorteos if s[1] != "ambos")
     if not sorteos:
         raise FlujoNoDisponible(
             "Ya cerraron los dos sorteos de Astro por hoy. 🙏 Escríbeme de "
@@ -162,7 +172,13 @@ def _paso_sorteo() -> Paso:
         ),
         opciones=tuple(etiqueta for etiqueta, _ in sorteos),
         interpretar=lambda texto: elegir_de(texto, list(sorteos)),
-        ayuda="Elige Sol, Luna, o los dos. Responde con el número o el nombre.",
+        ayuda=(
+            "El Astro automático es de UN solo sorteo (así lo deja la "
+            "pantalla): elige Sol o Luna. Para jugar los dos, arma dos Astros "
+            "automáticos, uno por sorteo."
+            if automatico else
+            "Elige Sol, Luna, o los dos. Responde con el número o el nombre."
+        ),
     )
 
 
@@ -237,6 +253,22 @@ def _paso_valor(indice: int, numero: str, signo: str) -> Paso:
     )
 
 
+def _paso_valor_automatico() -> Paso:
+    return Paso(
+        id="valor_1",
+        pregunta=(
+            "¿Cuánto quieres apostarle a tu Astro automático? (El número y el "
+            "signo los elige Astro al confirmar la compra.)\n\n"
+            f"Entre {formatear_pesos(VALOR_MINIMO)} y {formatear_pesos(VALOR_MAXIMO)}."
+        ),
+        interpretar=_interpretar_valor,
+        ayuda=(
+            f"Dime un valor entre {formatear_pesos(VALOR_MINIMO)} y "
+            f"{formatear_pesos(VALOR_MAXIMO)}. Por ejemplo: 1000."
+        ),
+    )
+
+
 def _paso_continuar(indice: int) -> Paso:
     pares = [("Sí, otra apuesta", True), ("No, ya terminé", False)]
     return Paso(
@@ -257,7 +289,10 @@ def _paso_continuar(indice: int) -> Paso:
 
 def _siguiente_paso(datos: dict) -> Paso | None:
     if "sorteo" not in datos:
-        return _paso_sorteo()
+        return _paso_sorteo(datos.get(AUTOMATICO, False))
+    if datos.get(AUTOMATICO):
+        # Una sola apuesta, sin número ni signo: no hay "¿otra apuesta?".
+        return None if "valor_1" in datos else _paso_valor_automatico()
 
     indice = 1
     while True:
@@ -277,6 +312,8 @@ def _siguiente_paso(datos: dict) -> Paso | None:
 
 
 def _apuestas(datos: dict) -> list[dict]:
+    if datos.get(AUTOMATICO):
+        return [{"automatico": True, "numero": None, "signo": None, "valor": datos["valor_1"]}]
     apuestas = []
     indice = 1
     while f"numero_{indice}" in datos:
@@ -292,11 +329,14 @@ def _apuestas(datos: dict) -> list[dict]:
 
 
 def _formulario(datos: dict) -> dict:
-    return {
+    formulario = {
         "producto": "astro",
         "sorteo": datos["sorteo"],
         "apuestas": _apuestas(datos),
     }
+    if datos.get(AUTOMATICO):
+        formulario["automatico"] = True
+    return formulario
 
 
 def _etiqueta_signo(clave: str) -> str:
@@ -310,6 +350,9 @@ def _etiqueta_sorteo(clave: str) -> str:
 def _resumen(datos: dict) -> str:
     apuestas = _apuestas(datos)
     detalle = "\n".join(
+        f"• **Automático** (número y signo los elige Astro al confirmar) — "
+        f"{formatear_pesos(a['valor'])}"
+        if a.get("automatico") else
         f"• **{a['numero']}** con **{_etiqueta_signo(a['signo'])}** — "
         f"{formatear_pesos(a['valor'])}"
         for a in apuestas

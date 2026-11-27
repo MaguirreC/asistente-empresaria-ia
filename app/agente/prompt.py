@@ -17,9 +17,11 @@ El bloque tiene que ser idéntico byte a byte entre llamadas para que el
 caché funcione: nada de fecha, hora ni datos del usuario aquí. Eso va en el
 mensaje del turno (`contexto_del_turno`).
 """
+from datetime import datetime
 from functools import lru_cache
 
 from app.knowledge_loader import load_documents
+from app.tools.loterias import BOGOTA
 
 IDENTIDAD = """Eres Facibot, asesor virtual de Facilísimo, una plataforma \
 colombiana de juegos de suerte y azar autorizada por Coljuegos, que también \
@@ -211,6 +213,12 @@ en dos loterías, o dos números en la misma lotería, como "el 5689 de 5 mil y 
 el 689 a 3 cifras de 2 mil".
 - ASTRO, BALOTO y MILOTO: varias apuestas del mismo sorteo van en UNA sola \
 compra (numero_1, numero_2…), no en compras aparte.
+- ASTRO al azar ("un astro al azar", "escoge tú el número y el signo"): es el \
+Astro AUTOMÁTICO de la pantalla. Manda automatico="sí", sorteo (Sol o Luna) \
+y valor_1, sin número ni signo: Astro los elige al vender, así que no \
+inventes ni anuncies un número o signo. Es una sola apuesta en un solo \
+sorteo; si quiere varios, una compra por cada uno. Si eligió el signo y solo \
+el número va al azar, no es automático: manda numero_1 "al azar" y su signo.
 - Al cerrar, nombra cuántas compras quedaron listas para que la persona note \
 si falta alguna.
 
@@ -291,11 +299,37 @@ def bloque_system() -> list[dict]:
     ]
 
 
+_DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+
+
+def saludo_de_la_hora(ahora: datetime) -> str:
+    """El saludo que corresponde a esa hora (regla 1: no lo decide el modelo).
+
+    Pasó: la persona escribió "buenas noches" a media tarde y el agente le
+    contestó "buenas noches": no sabía la hora y copió el saludo.
+    """
+    if ahora.hour < 12:
+        return "Buenos días"
+    if ahora.hour < 18:
+        return "Buenas tardes"
+    return "Buenas noches"
+
+
+def _momento(ahora: datetime) -> str:
+    hora = ahora.strftime("%I:%M").lstrip("0")
+    sufijo = "a.m." if ahora.hour < 12 else "p.m."
+    return (
+        f"ahora: {_DIAS[ahora.weekday()]} {ahora:%d/%m/%Y}, {hora} {sufijo} "
+        f"(Colombia). Si saludas, usa \"{saludo_de_la_hora(ahora)}\" aunque la "
+        "persona haya usado otro saludo (no la corrijas, solo usa el correcto)"
+    )
+
+
 def contexto_del_turno(
     texto_usuario: str, autenticado: bool, modulo: str | None, por_voz: bool = False
 ) -> str:
     """El mensaje del usuario con el contexto de la página delante."""
-    datos = [f"sesion_iniciada: {'sí' if autenticado else 'no'}"]
+    datos = [_momento(datetime.now(BOGOTA)), f"sesion_iniciada: {'sí' if autenticado else 'no'}"]
     if modulo:
         datos.append(f"pantalla_actual: {modulo}")
     if por_voz:
