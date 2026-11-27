@@ -201,7 +201,8 @@ def _es_de_la_franja(etiqueta: str, franja_cierre: str | None, pedida: str) -> b
 
 
 def _loteria_al_azar(
-    flujo, datos: dict, paso: Paso, clave_loteria: str, pedido: str = ""
+    flujo, datos: dict, paso: Paso, clave_loteria: str, pedido: str = "",
+    numero: str = "",
 ) -> str | None:
     """Una lotería al azar del listado REAL de ese juego, disponible ahora.
 
@@ -221,6 +222,17 @@ def _loteria_al_azar(
     pedida = _franja_pedida(pedido)
     if pedida:
         candidatas = [(o, f) for o, f in candidatas if _es_de_la_franja(o, f, pedida)]
+    # Al azar no se elige un Pick que no cuadre con las cifras del número
+    # (pasó: 1234 en PICK 3 NOCHE). La pantalla lo permite y si paga no está
+    # confirmado (`_PENDIENTES.md`), así que no lo elegimos por la persona.
+    # El número al azar de chance siempre sale de 4 cifras (`chance.py`).
+    cifras = 4 if pide_aleatorio(numero) else len(re.sub(r"\D", "", numero))
+    distinto = {4: "3", 3: "4"}.get(cifras)
+    if distinto:
+        candidatas = [
+            (o, f) for o, f in candidatas
+            if not {"pick", distinto} <= _palabras(o.split(" — ")[0])
+        ]
     return random.choice(candidatas)[0] if candidatas else None
 
 
@@ -629,7 +641,8 @@ def _preparar(
                 clave_lot = paso.id.replace("jornada", "loteria")
                 if pide_aleatorio(entrada.get(clave_lot, "")):
                     elegida = _loteria_al_azar(
-                        flujo, datos, paso, clave_lot, entrada.get(clave_lot, ""))
+                        flujo, datos, paso, clave_lot, entrada.get(clave_lot, ""),
+                        datos.get("numero") or entrada.get("numero", ""))
                     if elegida:
                         # Se reemplaza por la etiqueta exacta: así se resuelve
                         # igual que si la hubiera elegido la persona, y vuelve
