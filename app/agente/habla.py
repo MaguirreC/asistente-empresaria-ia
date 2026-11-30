@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 # Polly admite 3.000 caracteres por petición; una respuesta hablada larga
 # además cansa. Se corta en una frase completa.
-MAX_CARACTERES = 700
+MAX_CARACTERES = 450
 
 _UNIDADES = (
     "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho",
@@ -176,6 +176,9 @@ def texto_hablado(texto: str) -> str:
     t = re.sub(r"\b(\d{1,2}):(\d{2})\s*((?:a|p)\.?\s?m\b(?:\.(?=\s+(?-i:[a-záéíóúñ])))?)", _hora, t, flags=re.IGNORECASE)
     t = re.sub(r"\b(\d{1,2})/(\d{1,2})/\d{4}\b", _fecha, t)
     t = re.sub(r"\b(\d{1,3})\s?%", lambda m: f"{en_palabras(int(m.group(1)))} por ciento", t)
+    # La serie del billete es un número, no se dice de a dos: "serie 332" →
+    # "serie trescientos treinta y dos".
+    t = re.sub(r"(?i)\b(serie\s+)(\d{1,4})\b", lambda m: m.group(1) + en_palabras(int(m.group(2))), t)
     # Números de lotería: 3 o 4 cifras sueltas, de a dos.
     # (Sin dígito pegado ni "1.5"/"1,5": "5418," al final de frase sí cuenta.)
     t = re.sub(r"(?<!\d)(?<!\d[.,])\d{3,4}(?!\d)(?![.,]\d)", _de_a_dos, t)

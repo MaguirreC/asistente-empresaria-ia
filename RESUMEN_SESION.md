@@ -464,7 +464,10 @@ números se convierten en código (regla 1): números de lotería de a dos
 (1525 → "quince, veinticinco", 345 → "tres, cuarenta y cinco"), pesos, horas y fechas en palabras. Sin SSML, para que sirva con
 cualquier voz. Las viñetas de la compra no se leen, pero las de resultados sí (bug: solo
 leía "Resultado del domingo…"). Costo: US$30 por millón de caracteres
-(~US$0,006 por respuesta). Si Polly falla, no llega `audio` y el texto sigue igual. El rol
+(~US$0,006 por respuesta). Corto a propósito: máximo ~450 caracteres, y en los
+turnos de voz el agente responde en dos frases. El "¿gané?"
+(`resultados.texto_comparacion`, compartido con `/chat`) quedó en una línea:
+ganó o no, en qué modalidad y dónde cobrar; con serie, solo como billete. Si Polly falla, no llega `audio` y el texto sigue igual. El rol
 de ECS necesita `polly:SynthesizeSpeech`.
 
 **Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM

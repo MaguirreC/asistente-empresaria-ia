@@ -355,7 +355,9 @@ def contexto_del_turno(
             "dicho en pares puede llegar como fecha ('el 25/12' = el número "
             "2512, no una fecha, salvo que hable de un día). Si armas una "
             "compra, menciona el número en tu cierre para que lo confirme. Si "
-            "un dato clave no tiene sentido, pregúntalo en una frase."
+            "un dato clave no tiene sentido, pregúntalo en una frase. Tu "
+            "respuesta se le LEE en voz alta: máximo dos frases cortas, sin "
+            "explicaciones ni listas; los detalles ya están en pantalla."
         )
     # El trato se repite aquí porque con solo la regla del system prompt
     # Haiku 4.5 no lo cumplía siempre. Pegado al mensaje sí.

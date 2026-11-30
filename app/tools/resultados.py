@@ -722,6 +722,11 @@ def texto_comparacion(
         return None
     tuyo = f"**{jugado}**" + (f" con serie **{serie}**" if serie else "")
     astro_premios: list[str] = []
+    # Corto a propósito (30 nov 2026: "mucho texto y audio, que no explique
+    # tanto"): solo si ganó o no, en qué modalidad y dónde cobrar. Antes se
+    # listaba cada modalidad con su explicación entre paréntesis y un cierre
+    # largo sobre billetes; con la respuesta hablada eran 39 segundos.
+    filas: list[tuple[str, str, list[str], str | None]] = []
     for s, cuando in sorteos:
         nombre = s.get("nombre_loteria") or "Sin nombre"
         ganador = (s.get("numero_ganador") or "").strip()
@@ -737,32 +742,41 @@ def texto_comparacion(
             continue
         modalidades = coincidencias_chance(jugado, ganador)
         if modalidades is None:
-            partes.append(
-                f"Con **{nombre}** no puedo compararlo automáticamente: ese sorteo "
-                f"no es de 4 cifras o tu número no es de chance."
-            )
+            partes.append(f"Con **{nombre}** no puedo compararlo automáticamente.")
             continue
-        lineas = [
-            f"- {m}: {'✅ **coincide**' if c else 'no coincide'}" for m, c in modalidades
-        ]
-        chance = chance or any(c for _, c in modalidades)
+        # "Directo 4 (las 4 cifras en orden)" → "Directo 4".
+        ganadas = [m.split(" (")[0] for m, c in modalidades if c]
+        chance = chance or bool(ganadas)
+        billete = None
         misma = _misma_serie(serie, serie_ganadora) if serie else None
         if misma is not None:
             mayor = misma and jugado == ganador
             billete_mayor = billete_mayor or mayor
             solo_numero = solo_numero or (jugado == ganador and not misma)
-            lineas.append(
-                f"- Billete de lotería, premio mayor (número y serie; la serie "
-                f"ganadora fue **{serie_ganadora}**): "
-                f"{'✅ **coincide**' if mayor else 'no coincide'}"
+            billete = "mayor" if mayor else ("numero" if jugado == ganador else "no")
+        filas.append((nombre, cuando, ganadas, billete))
+
+    if serie and filas:
+        # Con serie es un billete: el chance no viene al caso.
+        chance = False
+        if not (billete_mayor or solo_numero):
+            partes.append(
+                f"Tu {tuyo} no ganó el premio mayor. Mira los premios menores "
+                f"en Resultados."
             )
-        ganador_txt = f"**{ganador}**" + (
-            f", serie **{serie_ganadora}**" if misma is not None else ""
-        )
+        filas = []
+    if len(filas) == 1:
+        _, _, ganadas, _ = filas[0]
         partes.append(
-            f"Comparé tu número {tuyo} con **{nombre}** del {cuando}, que "
-            f"fue {ganador_txt}:\n" + "\n".join(lineas)
+            f"✅ Tu {tuyo} **ganó** en chance: {', '.join(ganadas)}."
+            if ganadas else f"Tu {tuyo} no ganó en chance."
         )
+    elif filas:
+        partes.append(f"Tu {tuyo}:\n" + "\n".join(
+            f"- **{nombre}** ({cuando}): "
+            + (f"✅ **ganó** en {', '.join(ganadas)}" if ganadas else "no ganó")
+            for nombre, cuando, ganadas, _ in filas
+        ))
 
     cierre = []
     solo_astro = all("ASTRO" in (s.get("nombre_loteria") or "").upper() for s, _ in sorteos)
@@ -788,31 +802,21 @@ def texto_comparacion(
             cierre.append("En Astro, con esas reglas no tuvo premio.")
         return "\n\n".join(partes + cierre)
     if billete_mayor:
-        cierre.append(
-            "Si es un billete de lotería, **coincide en número y serie con el "
-            "premio mayor**. Confírmalo con tu billete en el apartado de "
-            "Resultados; el premio se cobra en un punto de venta."
+        partes.append(
+            f"✅ Tu {tuyo} **coincide con el premio mayor**. Confírmalo con tu "
+            f"billete; se cobra en un punto de venta."
+        )
+    elif solo_numero:
+        partes.append(
+            f"Tu {tuyo}: el número coincide pero la serie no. Puede tener un "
+            f"premio menor (míralo en Resultados)."
         )
     if chance:
-        cierre.append(
-            "Si lo jugaste en chance, en esa lotería y con la modalidad que "
-            "coincide, **tiene premio**. Revisa en tu colilla la modalidad y la "
-            "lotería que jugaste; el premio se cobra en un punto de venta."
-        )
-    if solo_numero:
-        cierre.append(
-            "Si es un billete, el número coincide pero la serie no: puede tener "
-            "un premio menor según el plan de premios de la lotería; revísalo "
-            "en el apartado de Resultados."
-        )
-    if not cierre:
-        cierre.append(
-            "Si lo jugaste en chance, con esas reglas no tuvo premio. Si es un "
-            "billete de lotería, el premio mayor pide número y serie, y hay "
-            "premios menores según el plan de premios de cada lotería: "
-            "revísalo en el apartado de Resultados de la página."
-        )
-    return "\n\n".join(partes + cierre)
+        cierre.append("Confírmalo con tu colilla; se cobra en un punto de venta.")
+    if not cierre and not serie:
+        cierre.append("Si es un billete, mira los premios menores en Resultados.")
+    # Una sola línea de cierre pegada a la conclusión, no párrafos aparte.
+    return "\n\n".join(partes[:-1] + [" ".join(partes[-1:] + cierre)])
 
 
 # --- Redacción para el MODELO (herramienta) --------------------------------
