@@ -461,7 +461,7 @@ data: {"done": true}
 
 - **`audio`** (nuevo, en prototipo): la respuesta **hablada**, solo en
   `/v2/chat/voz` (a quien escribe se le responde solo en texto). Llega al
-  final, después del texto. `base64` es un MP3 (voz neural de Amazon Polly,
+  final, después del texto. `base64` es un MP3 (voz generativa de Amazon Polly,
   24 kHz, unos 100 KB por respuesta); `texto` es exactamente lo que se lee.
   No se lee el resumen de la compra en viñetas, solo la frase del agente, y
   los números se dicen como los dice la gente (el 1525 cifra por cifra, $1.000

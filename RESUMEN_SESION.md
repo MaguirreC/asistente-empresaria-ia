@@ -458,12 +458,13 @@ cuántas llamadas hay por turno y el precio de lectura de caché del modelo.
 
 **Respuesta hablada** (`habla.py`, prototipo del 30 nov 2026): a quien
 habla por nota de voz se le responde también en audio (evento `audio`, MP3
-de Amazon Polly, motor neural, voz `AGENTE_VOZ_RESPUESTA_VOZ`, por defecto
-Mia). Se lee solo la frase del agente, sin el resumen en viñetas, y los
+de Amazon Polly, motor generativo `AGENTE_VOZ_RESPUESTA_MOTOR` (el neural
+sonó robótico), voz `AGENTE_VOZ_RESPUESTA_VOZ`, por defecto Mia). Se lee solo la frase del agente, sin el resumen en viñetas, y los
 números se convierten en código (regla 1): números de lotería cifra por
 cifra, pesos, horas y fechas en palabras. Sin SSML, para que sirva con
-cualquier voz. Costo: US$16 por millón de caracteres (~US$0,004 por
-respuesta). Si Polly falla, no llega `audio` y el texto sigue igual. El rol
+cualquier voz. Las viñetas de la compra no se leen, pero las de resultados sí (bug: solo
+leía "Resultado del domingo…"). Costo: US$30 por millón de caracteres
+(~US$0,006 por respuesta). Si Polly falla, no llega `audio` y el texto sigue igual. El rol
 de ECS necesita `polly:SynthesizeSpeech`.
 
 **Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Polly admite 3.000 caracteres por petición; una respuesta hablada larga
 # además cansa. Se corta en una frase completa.
-MAX_CARACTERES = 450
+MAX_CARACTERES = 700
 
 _UNIDADES = (
     "cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho",
@@ -120,21 +120,43 @@ def _cardinal(m: re.Match) -> str:
     return en_palabras(int(m.group(0)))
 
 
-# Líneas que no se leen: el resumen de la compra (viñetas, títulos en
-# negrilla, totales). Ya está en pantalla.
-_LINEA_DE_RESUMEN = re.compile(
-    r"^\s*([•\-*]\s|\*\*[^*]+\*\*:?\s*$|\*\*(Total|Tus compras)\b)", re.IGNORECASE
+# Líneas que no se leen: el resumen de la compra, que ya está en pantalla.
+# Solo las viñetas DE LA COMPRA (con "$" o con etiqueta "**Fecha:**"), los
+# títulos sueltos ("**Chance**") y los totales. Pasó: se descartaban todas
+# las viñetas y en "resultados de Chontico ayer" solo se leyó "Resultado del
+# domingo…", sin los números (venían como "- **CHONTICO DIA**: 9466").
+_VINETA = re.compile(r"^\s*[•\-*]\s")
+_DE_LA_COMPRA = re.compile(r"\$|\*\*[^*]+:\*\*")
+_TITULO_O_TOTAL = re.compile(
+    r"^\s*(\*\*[^*]+\*\*:?\s*$|\*\*(Total|Tus compras)\b)", re.IGNORECASE
 )
+
+
+_SIGLAS = {"PQRS", "IVA", "ONJ", "SMS", "PSE", "NIT"}
+
+
+def _se_lee(linea: str) -> bool:
+    if not linea.strip() or _TITULO_O_TOTAL.match(linea):
+        return False
+    return not (_VINETA.match(linea) and _DE_LA_COMPRA.search(linea))
 
 
 def texto_hablado(texto: str) -> str:
     """La parte de la respuesta que se lee en voz alta, con los números ya
     en palabras. Vacío si no queda nada que leer."""
-    lineas = [l for l in texto.splitlines() if l.strip() and not _LINEA_DE_RESUMEN.match(l)]
-    t = " ".join(l.strip() for l in lineas)
+    lineas = [_VINETA.sub("", l).strip() for l in texto.splitlines() if _se_lee(l)]
+    # Cada línea como frase: "CHONTICO DIA: …" no se pega a la siguiente.
+    t = " ".join(l if l[-1:] in ".?!:" else l + "." for l in lineas if l)
     t = re.sub(r"[*_`#>]", "", t)
     t = re.sub(r"[\U0001F000-\U0001FAFF☀-➿️]", "", t)  # emojis
     t = re.sub(r"https?://\S+", "", t)
+    # "CHONTICO DIA" en mayúsculas se puede leer deletreado: "Chontico Dia".
+    # Las siglas sí se dejan.
+    t = re.sub(
+        r"\b[A-ZÁÉÍÓÚÑ]{3,}\b",
+        lambda m: m.group(0) if m.group(0) in _SIGLAS else m.group(0).capitalize(),
+        t,
+    )
 
     t = re.sub(r"\$\s?(\d{1,3}(?:\.\d{3})+|\d+)", _pesos, t)
     # El punto de "p.m." solo se come si la frase sigue en minúscula: en
@@ -152,7 +174,7 @@ def texto_hablado(texto: str) -> str:
 
     if len(t) > MAX_CARACTERES:
         corte = max(t.rfind(". ", 0, MAX_CARACTERES), t.rfind("? ", 0, MAX_CARACTERES))
-        t = t[: corte + 1] if corte > 0 else t[:MAX_CARACTERES]
+        t = (t[: corte + 1] if corte > 0 else t[:MAX_CARACTERES]) + " El resto lo ves en pantalla."
     return t
 
 
@@ -162,14 +184,14 @@ def _polly():
 
 
 def sintetizar(texto: str) -> bytes:
-    """MP3 de `texto` con la voz configurada (motor neural)."""
+    """MP3 de `texto` con la voz y el motor configurados."""
     r = _polly().synthesize_speech(
         Text=texto,
         TextType="text",
         OutputFormat="mp3",
         SampleRate="24000",
         VoiceId=settings.agente_voz_respuesta_voz,
-        Engine="neural",
+        Engine=settings.agente_voz_respuesta_motor,
     )
     return r["AudioStream"].read()
 

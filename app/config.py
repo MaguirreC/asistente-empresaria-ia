@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     # Voces neurales en español: Mia y Andres (es-MX), Lupe y Pedro (es-US).
     agente_voz_respuesta: bool = True
     agente_voz_respuesta_voz: str = "Mia"
+    # "generative" suena natural (US$30 por millón de caracteres); "neural"
+    # es más barato (US$16) pero sonó robótico en la prueba del 30 nov 2026.
+    agente_voz_respuesta_motor: str = "generative"
 
     @property
     def cors_origins_list(self) -> list[str]:
