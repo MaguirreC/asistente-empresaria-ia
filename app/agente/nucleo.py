@@ -153,6 +153,9 @@ _NO_PIDE_RESULTADO = re.compile(
 )
 
 
+_DIO_SU_NUMERO = resultados_directos._DIO_SU_NUMERO
+
+
 def _pide_resultado(pregunta: str, recientes: list[str]) -> bool:
     """Como `verificacion.es_consulta_de_resultados`, pero el seguimiento
     corto ("y el sábado?") solo cuenta si lo anterior fue un resultado de
@@ -164,6 +167,13 @@ def _pide_resultado(pregunta: str, recientes: list[str]) -> bool:
         return False
     # Incluye las formas coloquiales de "¿gané?" ("cogí algo", "le pegué").
     if verificacion._PIDE_RESULTADO.search(plano) or resultados_directos._PREGUNTA_GANE.search(plano):
+        return True
+    # "Yo tengo el 1238" poco después de un resultado (en las últimas
+    # respuestas, aunque la última haya sido "No logré entender…") es
+    # preguntar si ganó. Pasó en una conversación por voz el 30 nov 2026.
+    if _DIO_SU_NUMERO.search(plano) and any(
+        resultados_directos._ES_RESULTADO.search(r) for r in recientes
+    ):
         return True
     # Seguimiento corto: solo si lo ÚLTIMO fue un resultado redactado en
     # código. Con mirar palabras ("salieron al azar La Fantástica…" en el
@@ -197,6 +207,9 @@ class _Turno:
     en_vivo: bool
     # La persona preguntó por un resultado (o sigue hablando de uno).
     pide_resultado: bool = False
+    # (número, serie) que dio en este mensaje, para comparar con el resultado
+    # que consulte el modelo. (None, None) si no dio ninguno.
+    jugado: tuple = (None, None)
     # El mismo dict de `Conversacion.compras`: lo confirmado de cada compra,
     # que sobrevive entre turnos (se guarda con la conversación).
     compras: dict = field(default_factory=dict)
@@ -283,11 +296,13 @@ def responder(
     mensajes = conv.para_el_modelo() + [
         {"role": "user", "content": contexto_del_turno(texto, autenticado, modulo, por_voz)}
     ]
+    jugado = resultados_directos._numero_jugado(texto)[:2] if pide_resultado else (None, None)
     turno = _Turno(
         autenticado=autenticado,
         modulo=modulo,
         en_vivo=not (loterias_en(texto)[0] or pide_resultado),
         pide_resultado=pide_resultado,
+        jugado=jugado,
         compras=conv.compras,
         ofertas=conv.ofertas,
         carrito_previo=dict(conv.carrito),
@@ -569,7 +584,8 @@ def _ejecutar(nombre: str, entrada: dict, turno: _Turno, redactados: list[str]) 
     if nombre == "resultados_loteria":
         # La misma consulta redactada en código; sale del caché de la fuente.
         redactado = texto_de_herramienta_para_usuario(
-            loteria=entrada.get("loteria"), fecha=entrada.get("fecha")
+            loteria=entrada.get("loteria"), fecha=entrada.get("fecha"),
+            jugado=turno.jugado[0], serie=turno.jugado[1],
         )
         if redactado:
             redactados.append(redactado)

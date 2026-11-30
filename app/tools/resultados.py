@@ -869,13 +869,24 @@ def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> 
 
 
 def texto_de_herramienta_para_usuario(
-    loteria: str | None = None, fecha: str | None = None
+    loteria: str | None = None, fecha: str | None = None,
+    jugado: str | None = None, serie: str | None = None,
 ) -> str | None:
     """Lo mismo que consultó el modelo con la herramienta, redactado para el
     usuario. None si la fecha que mandó no se entiende (ahí el modelo tiene
-    que preguntarle al usuario, no hay nada que mostrar)."""
+    que preguntarle al usuario, no hay nada que mostrar).
+
+    `jugado`: el número que dio la persona en ese mensaje. Pasó: "yo tengo el
+    1238, ¿gané?" fue al modelo, que consultó el resultado, y el texto (que
+    escribe el código, regla 6) mostraba el resultado sin decir si ganó."""
     hoy = datetime.now(BOGOTA)
     inicio = _parsear_fecha(fecha, hoy) if fecha else None
     if fecha and inicio is None:
         return None
-    return texto_para_usuario(buscar(loteria, inicio))
+    busqueda = buscar(loteria, inicio)
+    texto = texto_para_usuario(busqueda)
+    if jugado:
+        comparacion = texto_comparacion(jugado, [busqueda], serie)
+        if comparacion:
+            texto += "\n\n" + comparacion
+    return texto

@@ -319,6 +319,19 @@ PIDE_NUMERO = (
 )
 
 
+# "Tengo / jugué el …": la persona da su número.
+# No cuenta si es plata: "tengo 2000 pesos para jugar".
+_DIO_SU_NUMERO = re.compile(
+    r"\b(tengo|tenia|jugue|juego|jugaba|compre|mi numero|mi billete)\b[^\d]{0,15}"
+    r"\d{1,4}(?:[\s,\-]+\d{2})?\b(?!\s*(pesos|mil|lucas|k)\b)"
+)
+
+# Dos pares seguidos tras "el"/"tengo"/"jugué": "el 12 38", "tengo 12,38".
+_DE_A_DOS = re.compile(
+    r"\b(?:el|tengo|jugu[eé]|juego|numero|número)\s+(\d{2})[\s,\-]+(\d{2})\b", re.IGNORECASE
+)
+
+
 def _numero_jugado(pregunta: str) -> tuple[str | None, str | None, str]:
     """(número que jugó el usuario, su serie, la pregunta sin los dos).
 
@@ -334,8 +347,20 @@ def _numero_jugado(pregunta: str) -> tuple[str | None, str | None, str]:
 
     sin_anios = _ANIO.sub(" ", pregunta)
     largo = _NUMERO_LARGO.search(sin_anios)
+    de_a_dos = _DE_A_DOS.search(sin_anios)
     if largo:
         numero = largo.group(1)
+        # "el 1238, te repito, 12,38": la repetición de a dos se quita para
+        # que el 12 no se tome por un día.
+        pregunta = re.sub(
+            rf"\b{numero[:2]}[\s,.\-]+{numero[2:]}\b", " ", pregunta
+        ) if len(numero) == 4 else pregunta
+    elif de_a_dos:
+        # Por voz los números se dicen de a dos y Transcribe a veces los
+        # deja separados: "tengo el 12 38" es el 1238.
+        numero = de_a_dos.group(1) + de_a_dos.group(2)
+        pregunta = pregunta[: de_a_dos.start()] + " " + pregunta[de_a_dos.end():]
+        return numero, serie, pregunta
     else:
         corto = _NUMERO_CORTO.search(_normalizar(pregunta))
         if not corto:
@@ -454,6 +479,12 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     # Seguimiento de un resultado ya dado: "y el sábado?", "de octubre el 3",
     # "y medellín?". Solo si es corto y lo último que se dio fue un resultado.
     anterior = recientes_del_asistente[-1] if recientes_del_asistente else ""
+    # "Yo tengo el 1238" con un resultado reciente (aunque la última
+    # respuesta fuera otra cosa) es preguntar si ganó: va a la comparación.
+    if not pide and not consultas and jugado and _DIO_SU_NUMERO.search(plano) and any(
+        _ES_RESULTADO.search(r) for r in recientes_del_asistente
+    ):
+        pide = True
     seguimiento = (
         not pide
         and len(pregunta.split()) <= MAX_PALABRAS_SEGUIMIENTO
@@ -478,13 +509,21 @@ def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
 
     # "¿Entonces no gané?" o el número solo ("5898"), justo después de un
     # resultado: se compara con ESE resultado.
+    # Pasó: "¿qué cayó en Boyacá?" → resultado; un mensaje que no se
+    # entendió → "No logré entender…"; "yo tengo el 1238" → solo se volvió a
+    # mostrar el resultado, sin decir si ganó. Con el número dado, se busca
+    # el último resultado entre las respuestas recientes.
+    ultimo_resultado = anterior if _ES_RESULTADO.search(anterior) else (
+        next((r for r in reversed(recientes_del_asistente) if _ES_RESULTADO.search(r)), "")
+        if jugado else ""
+    )
     if (
         not consultas
         and (jugado or pregunta_gane)
-        and _ES_RESULTADO.search(anterior)
+        and ultimo_resultado
         and not _HABLA_DE_FECHA.search(resto)
     ):
-        previos = _resultados_previos(anterior)
+        previos = _resultados_previos(ultimo_resultado)
         if previos:
             return _con_comparacion(
                 [buscar(c, f) for c, f in previos], jugado, pregunta_gane, serie, signo
