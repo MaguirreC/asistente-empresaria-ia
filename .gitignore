@@ -11,3 +11,6 @@ env/
 
 # Conversaciones del agente en local (app/agente/memoria.py)
 .agente_conversaciones.json
+
+# Muestras de voz generadas para escuchar (no van al repo)
+muestras_voz/

@@ -860,6 +860,19 @@ def _respuesta_agente(request, mensaje: str | None, audio: bytes | None):
                 elif evento.tipo == "costo":
                     costo = evento.valor
                     yield sse({"usage": {"costo_usd": costo, "modelo": modelo}})
+            if audio is not None and acumulado and settings.agente_voz_respuesta:
+                # Quien habló recibe también la respuesta hablada. Si Polly
+                # falla, no pasa nada: el texto ya llegó.
+                from app.agente import habla
+
+                hablada = habla.audio_de(acumulado)
+                if hablada:
+                    mp3, leido = hablada
+                    yield sse({"audio": {
+                        "formato": "mp3",
+                        "base64": base64.b64encode(mp3).decode("ascii"),
+                        "texto": leido,
+                    }})
             memoria.guardar(conv)
         except BedrockError as e:
             logger.error("Error atendiendo /v2/chat: %s", e)

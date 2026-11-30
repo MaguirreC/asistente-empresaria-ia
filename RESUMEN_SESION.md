@@ -456,6 +456,16 @@ cuántas llamadas hay por turno y el precio de lectura de caché del modelo.
   calidad, 3,8 s vs 5,4 s por turno y unos US$0,011 vs US$0,019. Solo Haiku
   5.5 costaba US$0,0015, pero dudaba en voz alta al ofrecer otras loterías.
 
+**Respuesta hablada** (`habla.py`, prototipo del 30 nov 2026): a quien
+habla por nota de voz se le responde también en audio (evento `audio`, MP3
+de Amazon Polly, motor neural, voz `AGENTE_VOZ_RESPUESTA_VOZ`, por defecto
+Mia). Se lee solo la frase del agente, sin el resumen en viñetas, y los
+números se convierten en código (regla 1): números de lotería cifra por
+cifra, pesos, horas y fechas en palabras. Sin SSML, para que sirva con
+cualquier voz. Costo: US$16 por millón de caracteres (~US$0,004 por
+respuesta). Si Polly falla, no llega `audio` y el texto sigue igual. El rol
+de ECS necesita `polly:SynthesizeSpeech`.
+
 **Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM
 16 bits mono (8-48 kHz, máx. 60 s) en base64; se transcribe con **Amazon
 Transcribe Streaming** (`es-US`, paquete `amazon-transcribe`; sin S3, el

@@ -16,6 +16,10 @@ independiente de `CONTRATO_FRONT.md`, que sigue describiendo `POST /chat`
 
 **Últimos cambios (30 nov 2026).**
 
+- **Respuesta hablada (prototipo):** en `/v2/chat/voz` llega un evento
+  nuevo `audio` con la respuesta en MP3 (sección 6 bis). Opcional para el
+  front: si no lo maneja, se ignora.
+
 - **Las compras se arman sin sesión.** Con `autenticado: false` ahora
   también llegan `formulario` y `carrito`; la sesión solo se pide al pagar
   (llega `navegacion` a `ingreso`). Después del ingreso, el mensaje "Ya
@@ -451,9 +455,24 @@ data: {"delta": "**Chance**\n• **Fecha:** 26/11/2026\n…"}
 data: {"formulario": {…}}
 data: {"carrito": [{…}]}
 data: {"usage": {"costo_usd": 0.0195, "modelo": "anthropic.claude-sonnet-5"}}
+data: {"audio": {"formato": "mp3", "base64": "SUQzBAAAAA…", "texto": "Dejé lista una compra: el chance al uno, cinco, dos, cinco…"}}
 data: {"done": true}
 ```
 
+- **`audio`** (nuevo, en prototipo): la respuesta **hablada**, solo en
+  `/v2/chat/voz` (a quien escribe se le responde solo en texto). Llega al
+  final, después del texto. `base64` es un MP3 (voz neural de Amazon Polly,
+  24 kHz, unos 100 KB por respuesta); `texto` es exactamente lo que se lee.
+  No se lee el resumen de la compra en viñetas, solo la frase del agente, y
+  los números se dicen como los dice la gente (el 1525 cifra por cifra, $1.000
+  como "mil pesos"). El texto completo, con todas las cifras, sigue llegando
+  en `delta`: el audio lo acompaña, no lo reemplaza. Si el audio falla, no
+  llega `audio` y no pasa nada más.
+  - En el widget: un reproductor en la burbuja del bot (como el de la nota de
+    voz de la persona). Intentar `play()` al llegar: la persona acaba de
+    tocar el micrófono, así que el navegador suele dejarlo; si lo bloquea,
+    queda el botón de play.
+  - Para reproducirlo: `new Audio('data:audio/mpeg;base64,' + audio.base64)`.
 - **`transcripcion`**: lo que se entendió. Mostrarlo en la burbuja de la
   persona (por ejemplo "🎤 Hola, hazme un chance…") en lugar de un reproductor
   de audio: así puede ver si se entendió bien, sobre todo los números.

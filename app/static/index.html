@@ -424,6 +424,29 @@ function tarjetaPago(pago) {
   chat.scrollTop = chat.scrollHeight;
 }
 
+// Agente (v2, nota de voz): la respuesta también hablada. Se intenta
+// reproducir sola (la persona acaba de tocar el micrófono, así que el
+// navegador suele permitirlo); si no, queda el reproductor con play.
+function reproductorRespuesta(audio) {
+  const envoltura = document.createElement('div');
+  envoltura.className = 'formulario';
+  const titulo = document.createElement('b');
+  titulo.textContent = '🔊 Respuesta hablada';
+  const reproductor = document.createElement('audio');
+  reproductor.controls = true;
+  reproductor.src = 'data:audio/mpeg;base64,' + audio.base64;
+  const leido = document.createElement('div');
+  leido.style.fontSize = '12px';
+  leido.style.opacity = '0.7';
+  leido.textContent = 'Lee: ' + audio.texto;
+  envoltura.appendChild(titulo);
+  envoltura.appendChild(reproductor);
+  envoltura.appendChild(leido);
+  hilo.appendChild(envoltura);
+  chat.scrollTop = chat.scrollHeight;
+  reproductor.play().catch(() => {});
+}
+
 // El front REAL llevaría al usuario a la pantalla del módulo. Aquí solo se
 // simula, porque este banco de pruebas no tiene las rutas de la web.
 function botonNavegacion(destino) {
@@ -581,6 +604,8 @@ async function mandar(textoBoton = null, accion = null, contextoForzado = null, 
           tarjetaCarrito(evento.carrito);
         } else if (evento.pago) {
           tarjetaPago(evento.pago);
+        } else if (evento.audio) {
+          reproductorRespuesta(evento.audio);
         } else if (evento.sugerencia_accion) {
           botonSugerencia(evento.sugerencia_accion);
         } else if (evento.navegacion) {

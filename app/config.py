@@ -115,6 +115,11 @@ class Settings(BaseSettings):
     agente_voz_idioma: str = "es-US"
     agente_voz_vocabulario: str = "facibot-loterias-es-us"
     agente_voz_max_segundos: int = 60
+    # Respuesta en audio (Amazon Polly, motor neural) a quien habló por nota
+    # de voz: evento `audio` en `/v2/chat/voz` (`app/agente/habla.py`).
+    # Voces neurales en español: Mia y Andres (es-MX), Lupe y Pedro (es-US).
+    agente_voz_respuesta: bool = True
+    agente_voz_respuesta_voz: str = "Mia"
 
     @property
     def cors_origins_list(self) -> list[str]:
