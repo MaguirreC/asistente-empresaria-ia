@@ -470,6 +470,11 @@ turnos de voz el agente responde en dos frases. El "¿gané?"
 ganó o no, en qué modalidad y dónde cobrar; con serie, solo como billete. Si Polly falla, no llega `audio` y el texto sigue igual. El rol
 de ECS necesita `polly:SynthesizeSpeech`.
 
+**Números hablados** (`numeros_hablados.py`, 30 nov 2026): Transcribe a veces
+entrega en palabras el número dicho de a dos ("el doce treinta y ocho") y el
+"¿gané?" no comparaba. `voz.corregir` lo pasa a cifras ("el 1238"), solo
+tras "el/al/tengo/número/jugué…" y nunca si sigue "pesos/mil".
+
 **Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM
 16 bits mono (8-48 kHz, máx. 60 s) en base64; se transcribe con **Amazon
 Transcribe Streaming** (`es-US`, paquete `amazon-transcribe`; sin S3, el

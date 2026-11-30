@@ -18,6 +18,7 @@ import logging
 import re
 import wave
 
+from app.agente import numeros_hablados
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,9 @@ def corregir(texto: str) -> str:
     texto = _GUION_DE_FRASE.sub(" ", texto)
     for patron, correcto in _CORRECCIONES:
         texto = patron.sub(correcto, texto)
-    return texto
+    # "el doce treinta y ocho" → "el 1238": Transcribe a veces deja en
+    # palabras el número dicho de a dos (`numeros_hablados.py`).
+    return numeros_hablados.convertir(texto)
 
 
 class VozError(Exception):
