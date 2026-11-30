@@ -113,18 +113,41 @@ def _consultar(fecha: str) -> list[tuple]:
 _SOLO_DIGITOS = re.compile(r"\D")
 
 
-def _interpretar_numero(texto: str) -> str | None:
+def es_pick_3(loteria: dict | None) -> bool:
+    """PICK 3 (Día o Noche) solo se juega a 3 cifras (lo confirmó el negocio
+    el 30 nov 2026). Pasó: el agente armó el 1234 en PICK 3 NOCHE."""
+    nombre = re.sub(r"\s+", " ", str((loteria or {}).get("nombre", "")).upper())
+    return "PICK 3" in nombre
+
+
+def _interpretar_numero(texto: str, solo_tres: bool = False) -> str | None:
     digitos = _SOLO_DIGITOS.sub("", texto)
-    if len(digitos) in (3, 4):
+    if len(digitos) == 3 or (len(digitos) == 4 and not solo_tres):
         return digitos
-    # El número que sale al azar es siempre de 4 cifras: es la opción más
-    # completa (paga más y cubre también los premios por coincidencia parcial).
+    # El número que sale al azar es de 4 cifras: es la opción más completa
+    # (paga más y cubre también los premios por coincidencia parcial). En
+    # PICK 3, de 3.
     if texto.strip() == "1" or pide_aleatorio(texto):
-        return numero_aleatorio(4)
+        return numero_aleatorio(3 if solo_tres else 4)
     return None
 
 
-def _paso_numero() -> Paso:
+def _paso_numero(loteria: dict | None = None) -> Paso:
+    if es_pick_3(loteria):
+        return Paso(
+            id="numero",
+            pregunta=(
+                "¿A qué número quieres jugar? En **Pick 3** el número es de "
+                "**3 cifras** (000 a 999).\n\n"
+                "O si prefieres, elijo uno al azar por ti."
+            ),
+            opciones=("Elegir un número al azar 🎲",),
+            interpretar=lambda texto: _interpretar_numero(texto, solo_tres=True),
+            ayuda=(
+                "En Pick 3 el número es de 3 cifras exactas. Por ejemplo: 567. "
+                "También puedes pedirme uno al azar."
+            ),
+        )
     return Paso(
         id="numero",
         pregunta=(
@@ -262,7 +285,7 @@ def _siguiente_paso(datos: dict) -> Paso | None:
         )
 
     if "numero" not in datos:
-        return _paso_numero()
+        return _paso_numero(datos.get("loteria"))
     if "modalidades" not in datos:
         return _paso_modalidades(datos["numero"])
     for clave in datos["modalidades"]:

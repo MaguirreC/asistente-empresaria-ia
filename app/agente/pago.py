@@ -54,8 +54,12 @@ def preparar(formularios: list[dict], autenticado: bool) -> tuple[dict | None, s
     """(evento `pago` para el front o None, texto para el modelo)."""
     if not autenticado:
         return None, (
-            "La persona no ha iniciado sesión: no se puede pagar. Ofrécele el "
-            "botón de ingreso con `ir_a_pantalla`."
+            "La persona no ha iniciado sesión y para pagar es necesario. Sus "
+            "compras siguen listas (no se pierden). Dile en una frase que inicie "
+            "sesión (o se registre) para pagar y ofrécele el botón con "
+            "`ir_a_pantalla` (destino 'ingreso'). Cuando vuelva con sesión "
+            "(\"Ya inicié sesión…\"), llama `ir_a_pagar` de nuevo, sin rearmar "
+            "las compras."
         )
     if not formularios:
         return None, (

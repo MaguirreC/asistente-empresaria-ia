@@ -62,6 +62,13 @@ MULTIPLICADOR_ESCRITURA_5M = 1.25
 _CACHE_HISTORIAL = {"type": "ephemeral", "ttl": "5m"}
 
 
+_NOTA_YA_LO_VIO = (
+    "(Nota del sistema, no la menciones: la persona YA VIO lo que escribiste "
+    "antes del botón. No lo repitas ni lo resumas: si no hay nada nuevo que "
+    "decir, cierra con una sola frase corta.)"
+)
+
+
 def _con_cache(conversacion: list[dict]) -> list[dict]:
     """La conversación con un punto de caché en su último mensaje.
 
@@ -400,7 +407,10 @@ def _vueltas(
             # queda: pasó que la disculpa ante un reclamo ("Lamento el
             # inconveniente…") iba antes del botón, se borraba, y la persona
             # molesta solo recibía "Abajo tienes el botón".
-            if texto_antes and all(b.name == NOMBRE_IR_A_PANTALLA for b in pedidos):
+            conservado = bool(texto_antes) and all(
+                b.name == NOMBRE_IR_A_PANTALLA for b in pedidos
+            )
+            if conservado:
                 previo += texto_antes + "\n\n"
                 if emitio:
                     yield Evento("texto", "\n\n")
@@ -420,18 +430,32 @@ def _vueltas(
             if etiqueta:
                 yield Evento("progreso", etiqueta)
 
+            botones_antes = len(turno.navegaciones)
+            resultados = [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": b.id,
+                    "content": _ejecutar(b.name, b.input or {}, turno, redactados),
+                }
+                for b in pedidos
+            ]
+            if conservado and len(turno.navegaciones) > botones_antes:
+                # Ya escribió su respuesta y el botón salió: el turno termina
+                # aquí. Pasó: la segunda llamada repetía lo ya escrito ("Para
+                # la noche tienes Chontico Noche…" dos veces; "una vez dentro
+                # lo encuentras…" y "cuando inicies sesión podrás ver…"), aun
+                # con una nota pidiendo no repetir. De paso se ahorra una
+                # llamada al modelo.
+                final = previo.strip()
+                if not turno.en_vivo:
+                    yield Evento("texto", final)
+                return final
+            if conservado:
+                # Sin botón (destino inválido o ya en esa pantalla): el modelo
+                # sigue, pero lo escrito antes ya lo vio la persona.
+                resultados.append({"type": "text", "text": _NOTA_YA_LO_VIO})
             conversacion.append({"role": "assistant", "content": respuesta.content})
-            conversacion.append({
-                "role": "user",
-                "content": [
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": b.id,
-                        "content": _ejecutar(b.name, b.input or {}, turno, redactados),
-                    }
-                    for b in pedidos
-                ],
-            })
+            conversacion.append({"role": "user", "content": resultados})
             continue
 
         texto_final = "".join(b.text for b in respuesta.content if b.type == "text")
@@ -529,7 +553,10 @@ def _ejecutar(nombre: str, entrada: dict, turno: _Turno, redactados: list[str]) 
             apuesta = str(entrada.get("apuesta") or "").strip()
             ref = f"{producto}:{apuesta}" if apuesta else f"sin_ref_{len(turno.carrito_completo()) + 1}"
             turno.formularios[ref] = (r.formulario, r.resumen)
-            if not turno.sin_venta and not turno.ofrecio:
+            # Una sola oferta por CONVERSACIÓN (no por respuesta): en 227
+            # turnos reales del 26-27 nov 2026, 55 respuestas cerraban con
+            # una oferta y se sentía insistente.
+            if not turno.sin_venta and not turno.ofrecio and not turno.ofertas:
                 compradas = {clave.split(":")[0] for clave in turno.compras}
                 sugerencia = venta_cruzada.sugerir(producto, r.formulario, turno.ofertas, compradas)
                 if sugerencia:

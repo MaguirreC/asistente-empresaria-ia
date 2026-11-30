@@ -14,7 +14,20 @@ independiente de `CONTRATO_FRONT.md`, que sigue describiendo `POST /chat`
 > (la Revancha de Baloto, sección 9). Ese sí hay que hacerlo antes, aunque el
 > agente todavía no se integre.
 
-**Últimos cambios (27 nov 2026).** **Astro automático**: si la persona pide
+**Últimos cambios (30 nov 2026).**
+
+- **Las compras se arman sin sesión.** Con `autenticado: false` ahora
+  también llegan `formulario` y `carrito`; la sesión solo se pide al pagar
+  (llega `navegacion` a `ingreso`). Después del ingreso, el mensaje "Ya
+  inicié sesión, por favor continúa con mi compra." (con `autenticado:
+  true`) hace que llegue `pago`. `pago` nunca llega sin sesión (sección 5.2).
+- **"Las principales" = las loterías tradicionales del día**: el agente
+  arma una compra por cada una sin preguntar cuáles.
+- **PICK 3 solo con 3 cifras**, también en `/chat`: un número de 4 cifras en
+  PICK 3 ya no se acepta (se pide uno de 3).
+- Ningún formato cambia.
+
+**Cambios del 27 nov 2026.** **Astro automático**: si la persona pide
 un Astro al azar, el `formulario` de `astro` llega con `"automatico": true`,
 una sola apuesta sin número ni signo y un solo sorteo. Se mapea al modo
 Automático de la pantalla (sección 5.1 y 6.3). Solo en `/v2/chat`: `/chat` no
@@ -253,8 +266,14 @@ $3.000"), calculado por el servidor.
 > pagar (sección 6). Se puede ofrecer un botón "Ver / editar en la pantalla"
 > por compra, que use el `FILL_*` actual.
 
-Las compras solo se arman con `autenticado: true`. Sin sesión, el agente lo
-explica y manda `navegacion` a `ingreso`.
+Las compras se arman **con o sin sesión** (desde el 30 nov 2026): sin sesión
+también llegan `formulario` y `carrito`, para mostrarlas en el chat. La sesión
+se pide solo al pagar: el agente manda `navegacion` a `ingreso` y las compras
+quedan guardadas en la conversación. Cuando la persona vuelve con
+`autenticado: true` ("Ya inicié sesión, por favor continúa con mi compra."),
+llega `pago`. **Ojo:** si el front guarda el `carrito` sin sesión, que no lo
+pierda al iniciar sesión (o que lo reemplace con el `carrito` que llega con
+`pago`, que es el completo).
 
 ### 5.3 Cómo arma las compras el agente
 

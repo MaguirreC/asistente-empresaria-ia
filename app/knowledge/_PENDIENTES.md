@@ -146,4 +146,4 @@ canal de servicio al cliente.
 - **Montos de recarga de celular.** Mínimo $1.000, máximo $50.000.
   Documentado en `recargas-celular.md`.
 
-- **Pick 3 / Pick 4 en chance (27 nov 2026):** la pantalla de chance deja jugar un número de 4 cifras en PICK 3 (y de 3 en PICK 4). ¿Es válido y cómo paga? Mientras no se confirme, el agente no los elige **al azar** cuando las cifras no cuadran (`compras._loteria_al_azar`); si la persona los pide por nombre, se respetan.
+- **Pick 4 con 3 cifras (27 nov 2026):** ¿se puede jugar un número de 3 cifras en PICK 4 y cómo paga? Mientras no se confirme, el agente no elige PICK 4 **al azar** para un número de 3 cifras (`compras._loteria_al_azar`). (PICK 3 ya se confirmó el 30 nov 2026: solo 3 cifras, lo exige `chance.es_pick_3`.)

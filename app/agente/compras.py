@@ -51,13 +51,16 @@ PREPARAR_COMPRA = {
         "nuevo, mandando SIEMPRE todos los datos que ya conoces. La respuesta "
         "te dice qué dato falta (con sus opciones válidas), si alguno no es "
         "válido, o que la compra quedó lista. No adivines datos que el usuario "
-        "no te dio: pídeselos. Requiere sesión iniciada.\n"
+        "no te dio: pídeselos. No requiere sesión: la sesión solo se pide al "
+        "pagar (`ir_a_pagar`).\n"
         "Súper Chance es su propio producto (\"super_chance\"), no \"chance\". "
         "NO sirve para Paga Más ni Mega Chance.\n"
         "Claves de `datos` por producto (la respuesta te confirma cuáles faltan):\n"
         "Lotería al azar: manda \"al azar\" y, si la persona la limitó a "
         "una franja, inclúyela tal cual (\"al azar de la noche\", \"al azar "
-        "de la tarde\", \"al azar de día\").\n"
+        "de la tarde\", \"al azar de día\"). Si pide \"las principales\" o "
+        "\"las tradicionales\", manda loteria=\"las principales\": la respuesta "
+        "te dice cuáles son hoy.\n"
         "- chance: fecha (omítela si es hoy), loteria, numero, modalidades "
         "(ej. \"Directo, Pata\"; si la persona no la dijo, omítela: queda en "
         "Directo), valor_directo / valor_combinado / valor_pata / valor_una "
@@ -166,6 +169,42 @@ def _resolver_jornada(flujo, datos: dict, paso: Paso, entrada: dict) -> object |
     return encajan[0] if len(encajan) == 1 else None
 
 
+# "Las principales" son las loterías tradicionales (lo definió el negocio el
+# 30 nov 2026). Misma lista que usan los resultados.
+_PIDE_PRINCIPALES = re.compile(r"\b(principales|principal|tradicionales|tradicional)\b")
+
+
+def _tradicionales_abiertas(flujo, datos: dict, paso: Paso, clave_loteria: str) -> list[str]:
+    from app.resultados_directos import _PRINCIPALES
+
+    if paso.id == clave_loteria:
+        etiquetas = list(paso.opciones)
+    else:
+        etiquetas = [o for o, _ in _todas_las_loterias(flujo, datos, paso)]
+    return [
+        e for e in etiquetas
+        if any(set(c.split()) <= _palabras(e.split(" — ")[0]) for c in _PRINCIPALES)
+    ]
+
+
+def _texto_principales(abiertas: list[str], confirmados: dict) -> str:
+    if not abiertas:
+        return (
+            "\"Las principales\" son las loterías tradicionales, y a esta hora "
+            "no queda ninguna abierta hoy para este juego. Díselo a la persona y "
+            "ofrécele las diarias que siguen abiertas."
+        )
+    nombres = [e.split(" — ")[0] for e in abiertas]
+    return (
+        f"\"Las principales\" son las loterías tradicionales. Hoy siguen "
+        f"abiertas: {', '.join(nombres)}. Arma UNA compra por cada una (otra "
+        f"`apuesta` por lotería, mismos datos), sin preguntar cuáles son. Si "
+        f"la persona dijo un número de loterías (\"las dos principales\") "
+        f"distinto de las {len(nombres)} abiertas, pregunta solo cuáles quiere."
+        f"\nDatos ya confirmados: {_confirmados(confirmados)}"
+    )
+
+
 def _franja_pedida(texto: str) -> str | None:
     """La franja con la que la persona limitó el azar: "una de la noche"."""
     palabras = _palabras(texto)
@@ -223,8 +262,9 @@ def _loteria_al_azar(
     if pedida:
         candidatas = [(o, f) for o, f in candidatas if _es_de_la_franja(o, f, pedida)]
     # Al azar no se elige un Pick que no cuadre con las cifras del número
-    # (pasó: 1234 en PICK 3 NOCHE). La pantalla lo permite y si paga no está
-    # confirmado (`_PENDIENTES.md`), así que no lo elegimos por la persona.
+    # (pasó: 1234 en PICK 3 NOCHE). PICK 3 es solo de 3 cifras (confirmado:
+    # la receta lo exige); PICK 4 con 3 cifras no está confirmado
+    # (`_PENDIENTES.md`), así que tampoco lo elegimos por la persona.
     # El número al azar de chance siempre sale de 4 cifras (`chance.py`).
     cifras = 4 if pide_aleatorio(numero) else len(re.sub(r"\D", "", numero))
     distinto = {4: "3", 3: "4"}.get(cifras)
@@ -557,13 +597,10 @@ def _preparar(
     flujo = _FLUJOS.get(producto)
     if flujo is None:
         return Resultado(None, None, f"'{producto}' no se puede armar desde el chat. Productos: {', '.join(PRODUCTOS)}.")
-    if not autenticado:
-        return Resultado(None, None, (
-            "El usuario no ha iniciado sesión y sin sesión no se puede cargar la "
-            "compra. Explícale que primero debe entrar (o registrarse) y ofrécele "
-            "el botón con `ir_a_pantalla` (destino 'ingreso'). Cuando vuelva con "
-            "sesión, retoman donde iban."
-        ))
+    # Sin sesión también se arma: la sesión se pide solo al pagar
+    # (`pago.preparar`). Pasó: 30 de 227 respuestas pedían entrar a mitad de
+    # la compra y 19 veces la persona tuvo que escribir "Ya inicié sesión,
+    # continúa" para retomar (26-27 nov 2026).
 
     entrada = {k: str(v) for k, v in (entrada or {}).items()}
     for clave, valor in (previos or {}).items():
@@ -639,6 +676,9 @@ def _preparar(
 
             if paso.id.startswith(("jornada", "loteria")):
                 clave_lot = paso.id.replace("jornada", "loteria")
+                if _PIDE_PRINCIPALES.search(" ".join(_palabras(entrada.get(clave_lot, "")))):
+                    return Resultado(None, None, _texto_principales(
+                        _tradicionales_abiertas(flujo, datos, paso, clave_lot), confirmados))
                 if pide_aleatorio(entrada.get(clave_lot, "")):
                     elegida = _loteria_al_azar(
                         flujo, datos, paso, clave_lot, entrada.get(clave_lot, ""),
