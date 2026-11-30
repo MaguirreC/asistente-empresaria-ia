@@ -8,8 +8,9 @@ Lo delicado es QUÉ se lee y CÓMO se dicen los números, y eso se decide aquí,
 en código (regla 1), no en el modelo ni en Polly:
 - No se lee el resumen de la compra en viñetas ("asterisco asterisco
   Lotería dos puntos…"): solo la frase de cierre del agente.
-- Los números de lotería (3 o 4 cifras sueltas) se dicen cifra por cifra
-  ("uno, cinco, dos, cinco"), como los dice la gente, nunca "mil quinientos
+- Los números de lotería (3 o 4 cifras sueltas) se dicen de a dos, como
+  los dice la gente: 1525 → "quince, veinticinco"; 345 → "tres, cuarenta y
+  cinco"; 0756 → "cero siete, cincuenta y seis". Nunca "mil quinientos
   veinticinco".
 - Los valores en pesos van en palabras ("mil pesos"), las horas en palabras
   ("nueve y cincuenta de la noche") y las fechas sin año.
@@ -112,8 +113,19 @@ def _fecha(m: re.Match) -> str:
     return f"{'primero' if dia == 1 else en_palabras(dia)} de {_MESES[mes]}"
 
 
-def _cifra_por_cifra(m: re.Match) -> str:
-    return ", ".join(_UNIDADES[int(d)] for d in m.group(0))
+def _par(cifras: str) -> str:
+    # "07" → "cero siete", "00" → "cero cero": el cero de adelante se dice.
+    if len(cifras) == 2 and cifras[0] == "0":
+        return f"cero {_UNIDADES[int(cifras[1])]}"
+    return en_palabras(int(cifras))
+
+
+def _de_a_dos(m: re.Match) -> str:
+    """1525 → "quince, veinticinco"; 345 → "tres, cuarenta y cinco" (la
+    cifra suelta va adelante, como se dice: "el tres cuarenta y cinco")."""
+    n = m.group(0)
+    partes = [n[:2], n[2:]] if len(n) == 4 else [n[0], n[1:]]
+    return ", ".join(_par(p) for p in partes)
 
 
 def _cardinal(m: re.Match) -> str:
@@ -164,9 +176,9 @@ def texto_hablado(texto: str) -> str:
     t = re.sub(r"\b(\d{1,2}):(\d{2})\s*((?:a|p)\.?\s?m\b(?:\.(?=\s+(?-i:[a-záéíóúñ])))?)", _hora, t, flags=re.IGNORECASE)
     t = re.sub(r"\b(\d{1,2})/(\d{1,2})/\d{4}\b", _fecha, t)
     t = re.sub(r"\b(\d{1,3})\s?%", lambda m: f"{en_palabras(int(m.group(1)))} por ciento", t)
-    # Números de lotería: 3 o 4 cifras sueltas, cifra por cifra.
+    # Números de lotería: 3 o 4 cifras sueltas, de a dos.
     # (Sin dígito pegado ni "1.5"/"1,5": "5418," al final de frase sí cuenta.)
-    t = re.sub(r"(?<!\d)(?<!\d[.,])\d{3,4}(?!\d)(?![.,]\d)", _cifra_por_cifra, t)
+    t = re.sub(r"(?<!\d)(?<!\d[.,])\d{3,4}(?!\d)(?![.,]\d)", _de_a_dos, t)
     # El resto ("2 compras", "15 días", "el 58") como cardinales.
     t = re.sub(r"(?<!\d)(?<!\d[.,])\d{1,2}(?!\d)(?![.,]\d)", _cardinal, t)
     t = _apocopar(t)

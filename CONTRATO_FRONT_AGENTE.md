@@ -464,7 +464,7 @@ data: {"done": true}
   final, después del texto. `base64` es un MP3 (voz generativa de Amazon Polly,
   24 kHz, unos 100 KB por respuesta); `texto` es exactamente lo que se lee.
   No se lee el resumen de la compra en viñetas, solo la frase del agente, y
-  los números se dicen como los dice la gente (el 1525 cifra por cifra, $1.000
+  los números se dicen como los dice la gente (el 1525 de a dos, "quince, veinticinco"; $1.000
   como "mil pesos"). El texto completo, con todas las cifras, sigue llegando
   en `delta`: el audio lo acompaña, no lo reemplaza. Si el audio falla, no
   llega `audio` y no pasa nada más.

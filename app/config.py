@@ -119,7 +119,7 @@ class Settings(BaseSettings):
     # de voz: evento `audio` en `/v2/chat/voz` (`app/agente/habla.py`).
     # Voces neurales en español: Mia y Andres (es-MX), Lupe y Pedro (es-US).
     agente_voz_respuesta: bool = True
-    agente_voz_respuesta_voz: str = "Mia"
+    agente_voz_respuesta_voz: str = "Lupe"  # elegida el 30 nov 2026
     # "generative" suena natural (US$30 por millón de caracteres); "neural"
     # es más barato (US$16) pero sonó robótico en la prueba del 30 nov 2026.
     agente_voz_respuesta_motor: str = "generative"
