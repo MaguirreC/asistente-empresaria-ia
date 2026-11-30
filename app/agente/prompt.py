@@ -320,8 +320,9 @@ def _momento(ahora: datetime) -> str:
     sufijo = "a.m." if ahora.hour < 12 else "p.m."
     return (
         f"ahora: {_DIAS[ahora.weekday()]} {ahora:%d/%m/%Y}, {hora} {sufijo} "
-        f"(Colombia). Si saludas, usa \"{saludo_de_la_hora(ahora)}\" aunque la "
-        "persona haya usado otro saludo (no la corrijas, solo usa el correcto)"
+        f"(Colombia). Saluda solo si la persona te saluda en este mensaje; "
+        f"en ese caso usa \"{saludo_de_la_hora(ahora)}\" aunque ella haya usado "
+        "otro (no la corrijas)"
     )
 
 

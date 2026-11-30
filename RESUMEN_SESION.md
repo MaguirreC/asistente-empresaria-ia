@@ -427,6 +427,34 @@ prueba con la casilla **"🤖 Agente (v2)"**.
 | `ir_a_pagar` (`pago.py`) | Cuando la persona pide pagar: evento `pago` con el carrito completo y el total, para que el front llene su carrito real (`CartService`) y abra el modal de pago. Revisa los límites del carrito de la web (5 productos, $5.000.000). El agente nunca paga |
 | `pedir_asesor_avanzado` | Solo en Haiku: pasa el turno a Sonnet |
 
+**Costos reales del agente** (Cost Explorer, 20-29 nov 2026, la parte de
+Sonnet 5: unos US$22). Escritura de caché de 1 h 47 %, lectura de caché 25 %,
+entrada sin caché 17 %, salida 9 %. Cada llamada relee el system en caché
+(unos 33 mil tokens: 66 % es la base de conocimiento), así que lo que pesa es
+cuántas llamadas hay por turno y el precio de lectura de caché del modelo.
+- La escritura de 1 h se dispara con tráfico esporádico (pruebas); con
+  tráfico constante casi desaparece.
+- Pasar turnos a Haiku 4.5 ahorra poco (su lectura de caché es la mitad de
+  la de Sonnet 5) y cambiar de modelo a mitad de conversación obliga a
+  escribir otro caché. Por eso no se tocó el escalamiento.
+- **El historial también va en caché** (`nucleo._con_cache`, 5 minutos, solo
+  el último mensaje): ahorra la entrada repetida en las vueltas de
+  herramientas. Ahorro medido: pequeño (unos US$0,01 en una compra de 3
+  turnos). Entre turnos no se reutiliza: la memoria guarda el texto sin el
+  `contexto_del_turno` ni las herramientas.
+- **La palanca grande es cambiar de modelo**: Haiku 5.5 ($0,10/$0,50) y Sonnet
+  5.5 (mismo precio que Sonnet 5, lectura de caché a la mitad) están en
+  Bedrock (`list_foundation_models`) pero la cuenta no ha aceptado su acuerdo
+  (`agreementAvailability: NOT_AVAILABLE`, responden 404). Hay que aceptarlo
+  en la consola de Bedrock y probarlos con conversaciones reales antes de
+  cambiar `AGENTE_MODELO_RAPIDO` / `AGENTE_MODELO_AVANZADO`.
+- **Hecho el 30 nov 2026:** el agente usa `us.anthropic.claude-haiku-5-5` y
+  `us.anthropic.claude-sonnet-5-5` (perfiles `us.`, endpoint clásico de
+  Bedrock, ver `nucleo._cliente`; el rol `asistente-ia-instance-role` ya los
+  permite). En 16 turnos reales, comparado con Haiku 4.5 + Sonnet 5: misma
+  calidad, 3,8 s vs 5,4 s por turno y unos US$0,011 vs US$0,019. Solo Haiku
+  5.5 costaba US$0,0015, pero dudaba en voz alta al ofrecer otras loterías.
+
 **Notas de voz** (`voz.py`, `POST /v2/chat/voz`): el front manda un WAV PCM
 16 bits mono (8-48 kHz, máx. 60 s) en base64; se transcribe con **Amazon
 Transcribe Streaming** (`es-US`, paquete `amazon-transcribe`; sin S3, el

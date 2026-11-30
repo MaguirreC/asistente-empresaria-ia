@@ -23,7 +23,7 @@ from functools import lru_cache
 from typing import Any, Iterator, Literal, NamedTuple
 
 import anthropic
-from anthropic import AnthropicBedrockMantle
+from anthropic import AnthropicBedrock, AnthropicBedrockMantle
 
 from app import resultados_directos, verificacion
 from app.agente import compras, modelos, pago, premios_astro, premios_chance, venta_cruzada
@@ -54,6 +54,49 @@ MAX_VUELTAS = 6
 MAX_TOKENS = 8192
 # Cacheamos a 1 hora: la escritura cuesta 2× el precio de entrada.
 MULTIPLICADOR_ESCRITURA_1H = 2.0
+# El historial se cachea a 5 minutos (1,25×): sirve dentro del mismo turno
+# (cada vuelta de herramientas reenvía toda la conversación) y entre mensajes
+# seguidos de la persona. Una hora para el historial costaría más de lo que
+# ahorra: casi nunca se retoma una conversación después de 5 minutos.
+MULTIPLICADOR_ESCRITURA_5M = 1.25
+_CACHE_HISTORIAL = {"type": "ephemeral", "ttl": "5m"}
+
+
+def _con_cache(conversacion: list[dict]) -> list[dict]:
+    """La conversación con un punto de caché en su último mensaje.
+
+    Pasó: el system (unos 33 mil tokens) ya iba en caché, pero el historial
+    no, y en cada vuelta de herramientas se cobraba completo a precio de
+    entrada (17 % del gasto del agente del 20 al 29 nov 2026). Solo se
+    marca el último mensaje (máximo 4 puntos de caché por petición), en una
+    copia: lo guardado en la memoria queda igual.
+    """
+    if not conversacion:
+        return conversacion
+    *antes, ultimo = conversacion
+    contenido = ultimo["content"]
+    if isinstance(contenido, str):
+        bloques = [{"type": "text", "text": contenido}]
+    else:
+        bloques = [
+            b if isinstance(b, dict) else b.model_dump(exclude_none=True)
+            for b in contenido
+        ]
+    if not bloques:
+        return conversacion
+    bloques[-1] = {**bloques[-1], "cache_control": _CACHE_HISTORIAL}
+    return [*antes, {**ultimo, "content": bloques}]
+
+
+def _costo_escritura_cache(uso) -> tuple[int, int]:
+    """(tokens escritos a 1 hora, tokens escritos a 5 minutos)."""
+    total = getattr(uso, "cache_creation_input_tokens", 0) or 0
+    detalle = getattr(uso, "cache_creation", None)
+    if detalle is None:
+        return total, 0  # sin desglose: se estima con la tarifa más cara
+    una_hora = getattr(detalle, "ephemeral_1h_input_tokens", 0) or 0
+    cinco_min = getattr(detalle, "ephemeral_5m_input_tokens", 0) or 0
+    return una_hora, cinco_min
 
 MENSAJE_LIMITE = (
     "Esta conversación ya se extendió bastante. Para seguir atendiéndote bien, "
@@ -180,7 +223,14 @@ class _Escalar(Exception):
 
 
 @lru_cache(maxsize=1)
-def _cliente() -> AnthropicBedrockMantle:
+def _cliente(modelo: str = "") -> AnthropicBedrock | AnthropicBedrockMantle:
+    """Mantle para los modelos que sirve (Sonnet 5, Haiku 4.5); el endpoint
+    clásico (`bedrock-runtime`) para los perfiles de inferencia `us.`/
+    `global.`. Pasó: Haiku 5.5 y Sonnet 5.5 daban 404 por Mantle pero
+    responden por su perfil `us.anthropic.…` (verificado el 30 nov 2026, con
+    streaming, herramientas, `effort` y caché de 1 h y 5 min)."""
+    if modelo.startswith(("us.", "global.", "eu.", "apac.")):
+        return AnthropicBedrock(aws_region=settings.aws_region)
     return AnthropicBedrockMantle(aws_region=settings.aws_region)
 
 
@@ -298,12 +348,12 @@ def _vueltas(
 
     for _ in range(MAX_VUELTAS):
         with _traducir_errores(eleccion.modelo):
-            with _cliente().messages.stream(
+            with _cliente(eleccion.modelo).messages.stream(
                 model=eleccion.modelo,
                 max_tokens=MAX_TOKENS,
                 system=bloque_system(),
                 tools=definiciones(eleccion.avanzado),
-                messages=conversacion,
+                messages=_con_cache(conversacion),
                 **extra,
             ) as stream:
                 emitio = False
@@ -316,13 +366,18 @@ def _vueltas(
         uso = respuesta.usage
         cache_w = getattr(uso, "cache_creation_input_tokens", 0) or 0
         cache_r = getattr(uso, "cache_read_input_tokens", 0) or 0
+        cache_1h, cache_5m = _costo_escritura_cache(uso)
         turno.costo += calcular_costo_usd(
             modelo=eleccion.modelo,
             input_tokens=uso.input_tokens,
             output_tokens=uso.output_tokens,
-            cache_creation_input_tokens=cache_w,
+            cache_creation_input_tokens=cache_1h,
             cache_read_input_tokens=cache_r,
             multiplicador_escritura=MULTIPLICADOR_ESCRITURA_1H,
+        ) + calcular_costo_usd(
+            modelo=eleccion.modelo, input_tokens=0, output_tokens=0,
+            cache_creation_input_tokens=cache_5m,
+            multiplicador_escritura=MULTIPLICADOR_ESCRITURA_5M,
         )
         logger.info(
             "uso agente modelo=%s input=%s output=%s cache_write=%s cache_read=%s stop=%s",

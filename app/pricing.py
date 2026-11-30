@@ -18,6 +18,8 @@ MULTIPLICADOR_LECTURA_CACHE = 0.1
 class Tarifa:
     entrada_por_millon: float
     salida_por_millon: float
+    # Si el modelo no lee el caché al 0,1× de la entrada (Sonnet 5.5: $0,10).
+    lectura_cache_por_millon: float | None = None
 
 
 # USD por millón de tokens. IDs tal como los usa Bedrock (prefijo "anthropic.").
@@ -29,8 +31,20 @@ TARIFAS: dict[str, Tarifa] = {
     # Tarifas de la API de Anthropic (no verificadas en la página de Bedrock);
     # para cuando la cuenta tenga habilitados estos modelos.
     "anthropic.claude-haiku-5-5": Tarifa(entrada_por_millon=0.10, salida_por_millon=0.50),
-    "anthropic.claude-sonnet-5-5": Tarifa(entrada_por_millon=2.00, salida_por_millon=10.00),
+    "anthropic.claude-sonnet-5-5": Tarifa(
+        entrada_por_millon=2.00, salida_por_millon=10.00, lectura_cache_por_millon=0.10
+    ),
 }
+
+# Perfiles de inferencia (`us.anthropic.…`): mismo modelo, misma tarifa.
+_PREFIJOS_PERFIL = ("us.", "global.", "eu.", "apac.")
+
+
+def _sin_perfil(modelo: str) -> str:
+    for prefijo in _PREFIJOS_PERFIL:
+        if modelo.startswith(prefijo):
+            return modelo[len(prefijo):]
+    return modelo
 
 # Si se usa un modelo sin tarifa registrada, se estima con la más cara conocida
 # en vez de mostrar $0 — subestimar el gasto es el error que no queremos cometer.
@@ -50,7 +64,7 @@ def calcular_costo_usd(
     `multiplicador_escritura`: 1,25× para el caché de 5 minutos y 2× para el
     de 1 hora. El agente (app/agente) pasa 2.0 porque cachea a 1 hora.
     """
-    tarifa = TARIFAS.get(modelo, _TARIFA_POR_DEFECTO)
+    tarifa = TARIFAS.get(_sin_perfil(modelo), _TARIFA_POR_DEFECTO)
 
     costo_entrada = (input_tokens / 1_000_000) * tarifa.entrada_por_millon
     costo_escritura = (
@@ -58,11 +72,12 @@ def calcular_costo_usd(
         * tarifa.entrada_por_millon
         * multiplicador_escritura
     )
-    costo_lectura = (
-        (cache_read_input_tokens / 1_000_000)
-        * tarifa.entrada_por_millon
-        * MULTIPLICADOR_LECTURA_CACHE
+    lectura = (
+        tarifa.lectura_cache_por_millon
+        if tarifa.lectura_cache_por_millon is not None
+        else tarifa.entrada_por_millon * MULTIPLICADOR_LECTURA_CACHE
     )
+    costo_lectura = (cache_read_input_tokens / 1_000_000) * lectura
     costo_salida = (output_tokens / 1_000_000) * tarifa.salida_por_millon
 
     return costo_entrada + costo_escritura + costo_lectura + costo_salida

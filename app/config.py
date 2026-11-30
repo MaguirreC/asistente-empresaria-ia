@@ -83,12 +83,13 @@ class Settings(BaseSettings):
     # la conversación lo pide (venta, reclamo, frustración...). Ver
     # app/agente/modelos.py.
     #
-    # Haiku 5.5 y Sonnet 5.5 están listados en Bedrock pero esta cuenta
-    # responde 404 con ellos (probado el 2026-11-25); al habilitarlos basta
-    # con cambiar estas variables. Esfuerzo vacío = no se manda el parámetro
-    # (Haiku 4.5 no lo acepta).
-    agente_modelo_rapido: str = "anthropic.claude-haiku-4-5"
-    agente_modelo_avanzado: str = "anthropic.claude-sonnet-5"
+    # Haiku 5.5 y Sonnet 5.5 (desde el 30 nov 2026). Van por su perfil de
+    # inferencia `us.` y el endpoint clásico de Bedrock: por Mantle dan 404
+    # (`nucleo._cliente`). Comparados con Haiku 4.5 + Sonnet 5 en 16 turnos
+    # reales: misma calidad, más rápido (3,8 s vs 5,4 s) y ~40 % más barato.
+    # Esfuerzo vacío = no se manda el parámetro (el modelo usa el suyo).
+    agente_modelo_rapido: str = "us.anthropic.claude-haiku-5-5"
+    agente_modelo_avanzado: str = "us.anthropic.claude-sonnet-5-5"
     agente_esfuerzo_rapido: str = ""
     agente_esfuerzo_avanzado: str = "medium"
     # Una vez que la conversación pasa al avanzado, se queda ahí estos
