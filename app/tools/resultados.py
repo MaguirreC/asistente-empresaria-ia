@@ -813,8 +813,9 @@ def texto_comparacion(
         )
     if chance:
         cierre.append("Confírmalo con tu colilla; se cobra en un punto de venta.")
-    if not cierre and not serie:
-        cierre.append("Si es un billete, mira los premios menores en Resultados.")
+    # Sin el "Si es un billete, mira los premios menores…" (pedido el 30 nov
+    # 2026): sobraba en casi todos los "¿gané?". Lo del billete solo sale si
+    # la persona da la serie.
     # Una sola línea de cierre pegada a la conclusión, no párrafos aparte.
     return "\n\n".join(partes[:-1] + [" ".join(partes[-1:] + cierre)])
 
