@@ -210,6 +210,8 @@ class _Turno:
     # (número, serie) que dio en este mensaje, para comparar con el resultado
     # que consulte el modelo. (None, None) si no dio ninguno.
     jugado: tuple = (None, None)
+    # El mensaje de la persona (para saber si habló de la serie).
+    pregunta: str = ""
     # El mismo dict de `Conversacion.compras`: lo confirmado de cada compra,
     # que sobrevive entre turnos (se guarda con la conversación).
     compras: dict = field(default_factory=dict)
@@ -303,6 +305,7 @@ def responder(
         en_vivo=not (loterias_en(texto)[0] or pide_resultado),
         pide_resultado=pide_resultado,
         jugado=jugado,
+        pregunta=texto,
         compras=conv.compras,
         ofertas=conv.ofertas,
         carrito_previo=dict(conv.carrito),
@@ -586,6 +589,7 @@ def _ejecutar(nombre: str, entrada: dict, turno: _Turno, redactados: list[str]) 
         redactado = texto_de_herramienta_para_usuario(
             loteria=entrada.get("loteria"), fecha=entrada.get("fecha"),
             jugado=turno.jugado[0], serie=turno.jugado[1],
+            pregunta=turno.pregunta,
         )
         if redactado:
             redactados.append(redactado)

@@ -508,6 +508,20 @@ def _linea_usuario(sorteo: dict) -> str:
     return f"**{nombre}**: **{numero}**{extra}"
 
 
+_SERIE_EN_TEXTO = re.compile(r", serie \*\*[^*]*\*\*")
+_PIDE_SERIE = re.compile(r"\bseries?\b", re.IGNORECASE)
+
+
+def sin_serie(texto: str, pregunta: str = "") -> str:
+    """Quita la serie del resultado ("**4898**, serie **332**" → "**4898**")
+    salvo que la persona hable de la serie. Pedido el 30 nov 2026: casi
+    nadie la necesita y alarga el texto y el audio. El signo de Astro (que
+    viene en el mismo campo) no se toca: va como ", signo **…**"."""
+    if _PIDE_SERIE.search(pregunta or ""):
+        return texto
+    return _SERIE_EN_TEXTO.sub("", texto)
+
+
 def texto_para_usuario(b: Busqueda) -> str:
     """El resultado redactado para el usuario. Sin modelo de por medio."""
     hoy = datetime.now(BOGOTA)
@@ -872,6 +886,7 @@ def resultados_loteria(loteria: str | None = None, fecha: str | None = None) -> 
 def texto_de_herramienta_para_usuario(
     loteria: str | None = None, fecha: str | None = None,
     jugado: str | None = None, serie: str | None = None,
+    pregunta: str = "",
 ) -> str | None:
     """Lo mismo que consultó el modelo con la herramienta, redactado para el
     usuario. None si la fecha que mandó no se entiende (ahí el modelo tiene
@@ -890,4 +905,4 @@ def texto_de_herramienta_para_usuario(
         comparacion = texto_comparacion(jugado, [busqueda], serie)
         if comparacion:
             texto += "\n\n" + comparacion
-    return texto
+    return sin_serie(texto, pregunta)

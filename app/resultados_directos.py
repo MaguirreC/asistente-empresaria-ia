@@ -32,6 +32,7 @@ from app.tools.resultados import (
     _parsear_fecha,
     buscar,
     buscar_ultimos_dias,
+    sin_serie,
     texto_comparacion,
     texto_para_usuario,
     texto_varias_para_usuario,
@@ -439,6 +440,13 @@ def _con_comparacion(
 
 
 def responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
+    """El resultado pedido, redactado en código, sin la serie salvo que la
+    persona hable de ella (`resultados.sin_serie`). None si no es claro."""
+    texto = _responder(pregunta, recientes_del_asistente)
+    return sin_serie(texto, pregunta) if texto else texto
+
+
+def _responder(pregunta: str, recientes_del_asistente: list[str]) -> str | None:
     """El resultado pedido, redactado en código. None si no es claro.
 
     `recientes_del_asistente`: las últimas respuestas del asistente, de la

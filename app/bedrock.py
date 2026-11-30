@@ -209,6 +209,13 @@ def _texto_para_retrieval(messages: List[Message], modulo: str | None) -> str:
     return " ".join(partes)
 
 
+def _ultima_pregunta(messages: List[Message]) -> str:
+    for m in reversed(messages):
+        if m.role == "user":
+            return m.content if isinstance(m.content, str) else ""
+    return ""
+
+
 def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[ChatEvent]:
     """Responde al usuario, consultando herramientas si el modelo las pide.
 
@@ -376,7 +383,8 @@ def stream_chat(messages: List[Message], modulo: str | None = None) -> Iterator[
                     # pedirle nada a la fuente: queda en el caché de arriba.
                     entrada = bloque.input or {}
                     redactado = texto_de_herramienta_para_usuario(
-                        loteria=entrada.get("loteria"), fecha=entrada.get("fecha")
+                        loteria=entrada.get("loteria"), fecha=entrada.get("fecha"),
+                        pregunta=_ultima_pregunta(messages),
                     )
                     if redactado:
                         resultados_redactados.append(redactado)
