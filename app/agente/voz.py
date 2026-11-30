@@ -38,7 +38,8 @@ MENSAJE_NO_SE_ENTENDIO = (
 # las que no son palabras del español: "chico" (otra deformación real de
 # "chontico") es una palabra común y la interpreta el agente.
 _CORRECCIONES: tuple[tuple[re.Pattern, str], ...] = (
-    (re.compile(r"\b(?:chonico|chontigo|chonontigo|chonontico|contico|cantico|chontico)\b",
+    # "Centico": nota de voz real del 30 nov 2026.
+    (re.compile(r"\b(?:chonico|chontigo|chonontigo|chonontico|contico|cantico|centico|chontico)\b",
                 re.I), "Chontico"),
     # "cónico" sí es palabra: solo se corrige pegado a una jornada ("conico
     # día", visto en una prueba real).
