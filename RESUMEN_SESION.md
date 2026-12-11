@@ -583,13 +583,19 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 
 ### Estado en producción (verificado el 11 dic 2026)
 
-- **Corre `ff96097`**, desplegado el 30 nov 2026 a las 12:15 (rollback:
-  `previo-20261130-1215`). Tarea ECS `default-asistente-ia:38` con
-  `AGENTE_ACTIVO=true` y `AGENTE_TABLA_CONVERSACIONES=asistente-ia-agente-conversaciones`.
-  Modelos Haiku 5.5 y Sonnet 5.5, notas de voz (Transcribe, probado en
-  producción con una nota real) y respuesta hablada (Polly, voz Lupe).
-- **Sin desplegar:** `80f2b5a` (por voz, "el doce treinta y ocho" → 1238,
-  `numeros_hablados.py`). Desplegar solo con confirmación.
+- **Corre `71cd9c8`**, desplegado el 11 dic 2026 a las 9:39 (rollback:
+  `previo-20261211-0939`, que es `ff96097`). Tarea ECS
+  `default-asistente-ia:39` con `AGENTE_ACTIVO=true`,
+  `AGENTE_TABLA_CONVERSACIONES=asistente-ia-agente-conversaciones`,
+  `HISTORICO_TABLA=asistente-ia-historico-resultados` y
+  `RESULTADOS_HISTORICO_URL` (proxy del backend). Modelos Haiku 5.5 y
+  Sonnet 5.5, notas de voz (Transcribe), respuesta hablada (Polly, voz
+  Lupe), números dichos de a dos (`80f2b5a`) y el histórico del último año
+  (verificado en producción: "¿el 1238 ha caído?" lee la tabla).
+- **Variables del servicio:** es ECS Express Mode. `desplegar.sh` no cambia
+  variables; se cambian con `aws ecs update-express-gateway-service
+  --cli-input-json` mandando el `primaryContainer` completo (todas las
+  variables, no solo las nuevas), y eso crea otra revisión de la tarea.
 - **Login y pago:** armar compras no pide sesión; pagar sí. Sin sesión, el
   agente dice que las compras quedan listas, muestra el botón de iniciar
   sesión y vuelve a llamar `ir_a_pagar` cuando la persona regresa. No cambió
@@ -606,7 +612,7 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 2. **`CORS_ORIGINS=*` en la tarea de producción** (se abrió para las
    pruebas). Volver a `www.facilisimo.co` y `administrativo.facilisimo.co`
    cuando terminen.
-3. **Histórico de resultados** (funcionando desde el 11 dic 2026, falta el agente):
+3. **Histórico de resultados** (en producción desde el 11 dic 2026):
    - La API de resultados **bloquea por IP**: desde la Lambda la conexión
      directa se queda colgada. Va por el proxy del backend de ventas,
      `GET /resultados/historico` (agregado el 11 dic en
@@ -620,9 +626,9 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
      `asistente-ia-historico-scheduler-role`). Primera carga el 11 dic a
      las 9:27: 63 loterías, 9.766 sorteos. A mano:
      `aws lambda invoke --function-name asistente-ia-actualizar-historico salida.json`.
-   - Al desplegar el agente: `HISTORICO_TABLA` y `RESULTADOS_HISTORICO_URL`
-     (el proxy) en la tarea, y `dynamodb:Scan` sobre la tabla para
-     `asistente-ia-instance-role`. Sin la tabla, el servicio consulta la
+   - En el servicio: `HISTORICO_TABLA`, `RESULTADOS_HISTORICO_URL` y la
+     política `asistente-ia-historico` (`dynamodb:Scan` sobre la tabla) en
+     `asistente-ia-instance-role`. Sin la tabla, el servicio consultaría la
      URL una vez al día por proceso (unos 4 s).
 4. Activar `AGENTE_ANALITICA` si se quiere en el panel. Vocabulario
    personalizado de Transcribe, opcional.
