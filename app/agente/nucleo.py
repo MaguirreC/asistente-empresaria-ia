@@ -28,6 +28,7 @@ from anthropic import AnthropicBedrock, AnthropicBedrockMantle
 from app import resultados_directos, verificacion
 from app.agente import compras, modelos, pago, premios_astro, premios_chance, venta_cruzada
 from app.agente.herramientas import (
+    NOMBRE_HISTORICO,
     NOMBRE_HORARIO_ASTRO,
     NOMBRE_IR_A_PANTALLA,
     NOMBRE_PEDIR_AVANZADO,
@@ -43,6 +44,7 @@ from app.config import settings
 from app.flujos.motor import formatear_pesos
 from app.pricing import calcular_costo_usd
 from app.resultados_directos import loterias_en
+from app.tools import historico
 from app.tools import execute_tool
 from app.tools.resultados import texto_de_herramienta_para_usuario
 
@@ -149,7 +151,14 @@ _NO_PIDE_RESULTADO = re.compile(
     r"ganaria|si (le )?(meto|juego|apuesto|pongo)|hasta que hora|a que hora|"
     r"horario|cierra|cierran|abierto|abierta|cuanto (es|son|vale|cuesta)|total|"
     r"arma|armame|armemelo|armelo|armela|jueguelo|juegueme|jugarlo|jugarla|"
-    r"hagamelo|hagalo|dejelo|dejemelo|comprelo|comprar|listo|dale|de una)\b"
+    r"hagamelo|hagalo|dejelo|dejemelo|comprelo|comprar|listo|dale|de una|"
+    # El histórico del último año (`historico_loteria`): "¿el 1238 ha
+    # caído?", "¿cuál cae más?", "recomiéndame uno". No es un resultado de
+    # un sorteo; si el atajo de resultados lo toma, contesta el último.
+    r"alguna vez|ha caido|han caido|ha salido|han salido|"
+    r"(cae|caen|cayo|sale|salen|salio) mas|mas (ha )?(cae|caen|cayo|sale|salen|salio|caido|salido)|"
+    r"ultimo ano|en el ano|hace (un|1) ano|recomien\w*|recomenda\w*|historico|"
+    r"estadistic\w*|frecuen\w*)\b"
 )
 
 
@@ -197,6 +206,9 @@ def _da_resultado(texto: str, turno: "_Turno", redactados: list[str]) -> bool:
     """
     if not (redactados or turno.pide_resultado):
         return False
+    # Lo del histórico ya lo redactó el código (`historico.py`).
+    if turno.historico and not redactados:
+        return False
     return verificacion.da_un_resultado(texto)
 
 
@@ -232,6 +244,9 @@ class _Turno:
     carrito_previo: dict = field(default_factory=dict)
     # Evento `pago` si la persona pidió pagar en este turno (`pago.py`).
     pago: dict | None = None
+    # Bloques del histórico (recomendación, búsqueda de un número) redactados
+    # en código: van antes de la frase del modelo.
+    historico: list[str] = field(default_factory=list)
 
     def carrito_completo(self) -> dict[str, tuple[dict, str]]:
         """Carrito anterior + compras de este turno (estas reemplazan a las
@@ -321,6 +336,7 @@ def responder(
         eleccion = modelos.avanzado(f"pedido_por_modelo: {e}")
         turno.navegaciones.clear()
         turno.formularios.clear()
+        turno.historico.clear()
         turno.pago = None
         final = yield from _vueltas(eleccion, mensajes, turno)
 
@@ -494,21 +510,25 @@ def _vueltas(
             yield Evento("texto", MENSAJE_RESULTADO_NO_VERIFICADO)
             return MENSAJE_RESULTADO_NO_VERIFICADO
 
-        if turno.formularios:
-            # El resumen de la compra (cifras, números, loterías) lo escribe el
-            # código, no el modelo: regla 1 del proyecto. El modelo solo pone
-            # el cierre. Se rehace el mensaje entero para que el resumen quede
-            # antes de ese cierre. Se muestran TODAS las compras listas de la
-            # conversación, no solo las de este mensaje.
-            carrito = turno.carrito_completo()
-            resumenes = "\n\n".join(r for _, r in carrito.values())
-            if len(carrito) > 1:
-                total = sum(pago.total_de(f) for f, _ in carrito.values())
-                resumenes = (
-                    f"**Tus compras listas ({len(carrito)}):**\n\n{resumenes}\n\n"
-                    f"**Total de todo:** {formatear_pesos(total)}"
-                )
-            completo = f"{resumenes}\n\n{texto_final}".strip()
+        if turno.formularios or turno.historico:
+            # Lo del histórico y el resumen de la compra (cifras, números,
+            # loterías) los escribe el código, no el modelo: reglas 1 y 6 del
+            # proyecto. El modelo solo pone el cierre. Se rehace el mensaje
+            # entero para que esos bloques queden antes de ese cierre. Se
+            # muestran TODAS las compras listas de la conversación, no solo
+            # las de este mensaje.
+            partes = list(dict.fromkeys(turno.historico))
+            if turno.formularios:
+                carrito = turno.carrito_completo()
+                resumenes = "\n\n".join(r for _, r in carrito.values())
+                if len(carrito) > 1:
+                    total = sum(pago.total_de(f) for f, _ in carrito.values())
+                    resumenes = (
+                        f"**Tus compras listas ({len(carrito)}):**\n\n{resumenes}\n\n"
+                        f"**Total de todo:** {formatear_pesos(total)}"
+                    )
+                partes.append(resumenes)
+            completo = "\n\n".join([*partes, texto_final]).strip()
             if emitio:
                 yield Evento("descartar", None)
             yield Evento("texto", completo)
@@ -543,6 +563,23 @@ def _ejecutar(nombre: str, entrada: dict, turno: _Turno, redactados: list[str]) 
     if nombre == premios_chance.NOMBRE_CALCULAR_PREMIO_CHANCE:
         logger.info("Herramienta del agente %s %s", nombre, entrada)
         return premios_chance.calcular(entrada.get("valor"), entrada.get("objetivo"))
+    if nombre == NOMBRE_HISTORICO:
+        logger.info("Herramienta del agente %s %s", nombre, entrada)
+        accion = entrada.get("accion")
+        if accion == "recomendar":
+            if turno.sin_venta:
+                return (
+                    "La persona mostró señales de juego problemático: no le "
+                    "recomiendes números. Sugiérele con respeto una pausa."
+                )
+            bloque, texto = historico.recomendar(entrada.get("loteria"), entrada.get("dia"))
+        elif accion == "buscar_numero":
+            bloque, texto = historico.buscar_numero(entrada.get("numero"), entrada.get("loteria"))
+        else:
+            return "accion debe ser 'recomendar' o 'buscar_numero'."
+        if bloque:
+            turno.historico.append(bloque)
+        return texto
     if nombre == NOMBRE_IR_A_PANTALLA:
         nav, texto = resolver_pantalla(entrada.get("destino", ""), turno.autenticado, turno.modulo)
         if nav and nav not in turno.navegaciones:

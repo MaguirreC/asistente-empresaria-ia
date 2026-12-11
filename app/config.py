@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     # Mismo sitio: los números ganadores de todos los sorteos de una fecha.
     # Se consulta como ?fecha=dd-mm-yyyy
     resultados_sorteos_url: str = "https://resultados.facilisimo.co/resultados/"
+    # Números ganadores del último año, de todas las loterías (app/tools/
+    # historico.py). Pide `fecha` aunque la ignora: siempre trae el último año.
+    resultados_historico_url: str = "https://resultados.facilisimo.co/historicoResultados/"
+    # Tabla DynamoDB con ese histórico (clave `loteria`), que llena cada día a
+    # las 3 a. m. `scripts/actualizar_historico.py`. Vacía = archivo local
+    # `.historico_resultados.json` o, si no existe, el endpoint directo.
+    historico_tabla: str = ""
 
     # Servicio
     cors_origins: str = "https://www.facilisimo.co,https://administrativo.facilisimo.co"  # separados por coma

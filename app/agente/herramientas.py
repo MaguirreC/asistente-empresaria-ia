@@ -91,7 +91,39 @@ HORARIO_ASTRO = {
     "input_schema": {"type": "object", "properties": {}},
 }
 
+HISTORICO_LOTERIA = {
+    "name": "historico_loteria",
+    "description": (
+        "Números ganadores del último año, de todas las loterías y sorteos "
+        "diarios. Dos usos:\n"
+        "- accion='recomendar': cuando la persona pida que le recomiendes un "
+        "número, cuál cae más o qué jugar en una lotería o un día ('¿qué "
+        "número me recomiendas para Boyacá?', '¿cuál es el que más cae en el "
+        "Chontico Noche?', 'recomiéndame uno para hoy'). Con `loteria` "
+        "analiza esa; sin ella, las principales que juegan el `dia` (por "
+        "defecto hoy).\n"
+        "- accion='buscar_numero': si un número ya cayó en el último año, "
+        "cuándo y en cuál lotería ('¿el 1238 ha caído?', '¿ese número cayó "
+        "hace un año?'). `loteria` es opcional.\n"
+        "El sistema le muestra a la persona el resultado con todas las "
+        "cifras. Tú no repites números, conteos ni fechas: solo una frase "
+        "corta de cierre. Para el número ganador de un sorteo concreto usa "
+        "`resultados_loteria`, no esta."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "accion": {"type": "string", "enum": ["recomendar", "buscar_numero"]},
+            "loteria": {"type": "string", "description": "Como la nombró la persona."},
+            "dia": {"type": "string", "description": "'hoy', 'mañana', 'el sábado'… Solo para recomendar sin lotería."},
+            "numero": {"type": "string", "description": "Para buscar_numero: de 2 a 4 cifras."},
+        },
+        "required": ["accion"],
+    },
+}
+
 NOMBRE_PEDIR_AVANZADO = PEDIR_AVANZADO["name"]
+NOMBRE_HISTORICO = HISTORICO_LOTERIA["name"]
 NOMBRE_HORARIO_ASTRO = HORARIO_ASTRO["name"]
 
 
@@ -130,7 +162,7 @@ def definiciones(avanzado: bool) -> list[dict]:
     """La lista tiene que ser estable por modelo: forma parte del prefijo
     cacheado."""
     base = [*TOOL_DEFINITIONS, HORARIO_ASTRO, CALCULAR_PREMIO_CHANCE, CALCULAR_PREMIO_ASTRO,
-            IR_A_PANTALLA, PREPARAR_COMPRA, IR_A_PAGAR]
+            HISTORICO_LOTERIA, IR_A_PANTALLA, PREPARAR_COMPRA, IR_A_PAGAR]
     return base if avanzado else [*base, PEDIR_AVANZADO]
 
 
@@ -142,6 +174,8 @@ def etiqueta_progreso(nombre: str) -> str | None:
         return None
     if nombre == NOMBRE_CALCULAR_PREMIO_CHANCE:
         return "Calculando el premio…"
+    if nombre == NOMBRE_HISTORICO:
+        return "Revisando los resultados del último año…"
     if nombre == NOMBRE_PREPARAR_COMPRA:
         return "Revisando tu apuesta…"
     return _etiqueta_base(nombre)

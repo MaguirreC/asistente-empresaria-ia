@@ -366,7 +366,7 @@ desplegar **no aplica el cambio**. Hay que subirlo con
 `scripts/desplegar.sh --conocimiento archivo.md`, que primero muestra el
 diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
 
-## El agente (`/v2/chat`) — en desarrollo, no está en producción
+## El agente (`/v2/chat`) — desplegado, falta que el front lo integre
 
 **Por qué existe.** El negocio pidió (nov 2026) pasar de un bot de menús y
 flujos a un **agente de ventas**: que entienda lo que la persona escribe como
@@ -394,11 +394,11 @@ prueba con la casilla **"🤖 Agente (v2)"**.
    resultado (`_NO_PIDE_RESULTADO`: cuánto se ganaría, a qué hora cierra,
    "armémelo"…), y un mensaje corto solo cuenta como seguimiento si lo
    último fue un resultado redactado en código.
-3. **Elección de modelo** (`modelos.py`): Haiku 4.5 por defecto; Sonnet 5 si
-   hay señal de compra, reclamo, frustración o juego problemático, si la
+3. **Elección de modelo** (`modelos.py`): Haiku 5.5 por defecto; Sonnet 5.5
+   si hay señal de compra, reclamo, frustración o juego problemático, si la
    conversación es larga, o si Haiku llama `pedir_asesor_avanzado`. Una vez
-   en Sonnet se queda `AGENTE_TURNOS_AVANZADO` (6) turnos. Haiku 5.5 y
-   Sonnet 5.5 dieron 404 en Bedrock: por eso los defaults son 4.5 y 5.
+   en Sonnet se queda `AGENTE_TURNOS_AVANZADO` (6) turnos (desde el 30 nov
+   2026; antes Haiku 4.5 y Sonnet 5, ver "Costos reales").
 4. **Bucle de herramientas** con el system prompt cacheado 1 hora
    (`prompt.py`: identidad + **toda** la base de conocimiento, sin RAG;
    unas 25-31 mil tokens) y un `contexto_del_turno` por mensaje (fecha,
@@ -427,6 +427,7 @@ prueba con la casilla **"🤖 Agente (v2)"**.
 | `ir_a_pantalla` | Botón de navegación (mismos módulos que el router, más `doble_play`) |
 | `ir_a_pagar` (`pago.py`) | Cuando la persona pide pagar: evento `pago` con el carrito completo y el total, para que el front llene su carrito real (`CartService`) y abra el modal de pago. Revisa los límites del carrito de la web (5 productos, $5.000.000). El agente nunca paga |
 | `pedir_asesor_avanzado` | Solo en Haiku: pasa el turno a Sonnet |
+| `historico_loteria` (`app/tools/historico.py`, 11 dic 2026) | Números ganadores del último año (`historicoResultados/`, ~9.800 sorteos de ~60 loterías; pide `fecha` pero la ignora; sin serie ni signo). **`recomendar`**: lo pidió el negocio. Para una lotería, o para las principales que juegan un día (el día de cada una se deduce del histórico), da el número armado con la cifra que más ha salido en cada posición, las 3 terminaciones que más han caído y los números repetidos. **`buscar_numero`**: si un número (2 a 4 cifras) cayó en el último año, dónde y cuándo, y sus 3 últimas cifras. El bloque lo redacta el código (`turno.historico`, va antes de la frase del modelo, como el resumen de compra) y siempre cierra con que es azar. La regla del prompt cambió: ya no "nunca recomiendes números", sino recomendar solo con esta herramienta, sin decir que un número es más probable. Con señales de juego problemático no recomienda. Las preguntas de histórico ("ha caído", "el que más cae", "recomiéndame") están en `_NO_PIDE_RESULTADO` para que el atajo de resultados no las tome |
 
 **Costos reales del agente** (Cost Explorer, 20-29 nov 2026, la parte de
 Sonnet 5: unos US$22). Escritura de caché de 1 h 47 %, lectura de caché 25 %,
@@ -580,27 +581,96 @@ Entre $0,005 y $0,02 por mensaje con caché; el primer mensaje que atiende
 cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 ≈ $0,13 en Sonnet). Se registra cada turno en el log (`TURNO_AGENTE`).
 
-### Lo que falta para producción
+### Estado en producción (verificado el 11 dic 2026)
+
+- **Corre `ff96097`**, desplegado el 30 nov 2026 a las 12:15 (rollback:
+  `previo-20261130-1215`). Tarea ECS `default-asistente-ia:38` con
+  `AGENTE_ACTIVO=true` y `AGENTE_TABLA_CONVERSACIONES=asistente-ia-agente-conversaciones`.
+  Modelos Haiku 5.5 y Sonnet 5.5, notas de voz (Transcribe, probado en
+  producción con una nota real) y respuesta hablada (Polly, voz Lupe).
+- **Sin desplegar:** `80f2b5a` (por voz, "el doce treinta y ocho" → 1238,
+  `numeros_hablados.py`). Desplegar solo con confirmación.
+- **Login y pago:** armar compras no pide sesión; pagar sí. Sin sesión, el
+  agente dice que las compras quedan listas, muestra el botón de iniciar
+  sesión y vuelve a llamar `ir_a_pagar` cuando la persona regresa. No cambió
+  nada desde el 30 nov.
+
+### Lo que falta
 
 1. Que el front integre `/v2/chat` (`CONTRATO_FRONT_AGENTE.md`): eventos
-   `carrito` y `pago`, y la propuesta de llenar su `CartService` y abrir el
-   modal de pago (por confirmar con ellos). Súper Chance: el front lo
-   agrega como `CHANCE` con `product` 2072 y el valor en `valorDirecto`.
-   **Antes del próximo despliegue**, el front debe leer la Revancha de
-   Baloto por apuesta: hoy lee `formulario.revancha` y la perdería.
-2. Darle al rol de ECS el permiso `transcribe:StartStreamTranscription`
-   (notas de voz) y, si se quiere, crear el vocabulario personalizado.
-3. Crear la tabla de DynamoDB de conversaciones (clave `id`, TTL `ttl`) y
-   ponerla en `AGENTE_TABLA_CONVERSACIONES`; activar `AGENTE_ANALITICA` si se
-   quiere en el panel.
-4. Desplegar con `AGENTE_ACTIVO=true` y subir los `.md` cambiados (con
-   confirmación, por las recetas compartidas de arriba).
-5. **WhatsApp**: no empezado. La memoria ya acepta otro canal, pero falta
-   decidir cómo se compra sin una pantalla que prellenar (enlace a la
-   pantalla con el carrito, por ejemplo).
+   `carrito`, `pago` y `audio`, Astro automático, y la propuesta de llenar su
+   `CartService` y abrir el modal de pago (por confirmar con ellos). Súper
+   Chance: el front lo agrega como `CHANCE` con `product` 2072 y el valor en
+   `valorDirecto`. El front debe leer la Revancha de Baloto por apuesta (antes
+   leía `formulario.revancha`).
+2. **`CORS_ORIGINS=*` en la tarea de producción** (se abrió para las
+   pruebas). Volver a `www.facilisimo.co` y `administrativo.facilisimo.co`
+   cuando terminen.
+3. **Histórico de resultados en producción** (sin crear): tabla DynamoDB
+   `asistente-ia-historico-resultados` (clave `loteria`, String), Lambda con
+   `scripts/actualizar_historico.py` (handler `actualizar_historico.lambda_handler`,
+   Python 3.12, timeout 2 min, permiso `dynamodb:Scan/BatchWriteItem/PutItem/DeleteItem`
+   sobre la tabla), EventBridge Scheduler `cron(0 3 * * ? *)` con zona
+   `America/Bogota`, y en la tarea `HISTORICO_TABLA` más
+   `dynamodb:Scan` para el rol. Sin la tabla el servicio consulta la fuente
+   (4 s) una vez al día por proceso y sigue funcionando.
+4. Activar `AGENTE_ANALITICA` si se quiere en el panel. Vocabulario
+   personalizado de Transcribe, opcional.
+5. **WhatsApp**: bloqueado por Meta (ver "WhatsApp: caso con Meta" abajo).
+   La memoria ya acepta otro canal; falta decidir cómo se compra sin una
+   pantalla que prellenar (enlace a la pantalla con el carrito, por
+   ejemplo) y el audio Ogg/Opus de las notas de WhatsApp.
 6. Pendientes de negocio en `_PENDIENTES.md`: premio de Astro con "Todos",
-   si a Astro se le aplica IVA/retención, verificar Combinado 3 cifras en el
-   simulador (debería dar $69.748 con $1.000).
+   si a Astro se le aplica IVA/retención, Pick 4 con 3 cifras, verificar
+   Combinado 3 cifras en el simulador (debería dar $69.748 con $1.000).
+
+### WhatsApp: caso con Meta (bloqueado desde oct 2026)
+
+**El bloqueo.** Ninguna cuenta de WhatsApp de Facilísimo puede enviar
+mensajes: la categoría del negocio es "Apuestas y juegos online" y falta el
+permiso de Meta. La API devuelve el error **130497**. **No es culpa de AWS**:
+se creó una WABA directa, sin socio, y tiene el mismo bloqueo. El permiso se
+evalúa a nivel de **portafolio**. Según Meta, la página de Facebook
+"Facilísimo" con restricción de edad 18+ frena la aprobación automática.
+**No cambiar la categoría para esquivarlo**: arriesga que deshabiliten todo
+el portafolio.
+
+**Datos.**
+- Portafolio comercial Facilísimo, ID `263287151563471` (verificado).
+  Razón social Red de Servicios del Quindío S.A., NIT 890.002.142-6.
+- WABA con AWS (End User Messaging Social): Facilísimo-web
+  `1066579633093017`, número +57 322 3853931 (phone id 1370535079467214),
+  calidad alta. Divisa INR y zona America/Atikokan, que no se pueden cambiar
+  y según Meta no afectan. En Meta aparece como Read-Only porque la administra
+  AWS.
+- WABA directa (creada el 2 dic 2026 desde la app de Meta "Facibot"):
+  `2227324817850382`, número +57 301 9804770. Sin método de pago, a
+  propósito. La WABA de prueba de Meta (`2979994249050386`, +1 555 631 8131)
+  sí envió el "Hello World", pero no tiene categoría de negocio y no prueba
+  nada.
+- Licencia: contrato de concesión N.° 01 de 2023 con la **Lotería del
+  Quindío** (no Coljuegos), vigente hasta el 1 feb 2029. Los PDF del
+  certificado y de Cámara de Comercio están en Descargas del PC de
+  desarrollo1.
+
+**Canales ya intentados (todos remiten a otro):**
+- Solicitud de autorización a nivel de portafolio: 8 oct y 30 nov 2026,
+  sigue en "Recibido".
+- Meta Support Pro, caso `2767133237078499`: no tienen acceso a WhatsApp
+  Business, lo cerraron.
+- Formulario de WhatsApp, ticket `2266835360549042`, y correo
+  `smb_web@support.whatsapp.com`, ticket `1040155749133971` (respuesta
+  automática): remiten a Meta.
+- Meta para empresas, caso `1327887489463598`: remite a WhatsApp.
+- AWS Support: caso enviado hace meses, sin respuesta.
+- **Direct Support, ticket `28290120177355226`** (business.facebook.com/direct-support):
+  **el único abierto con revisión manual**. Un ticket nuevo sobre la WABA
+  directa se cerró el 2 dic y se unificó en este. Las respuestas llegan a
+  digitalfacilisimo@gmail.com (suscriptor).
+
+**Siguiente paso:** responder solo en el ticket de Direct Support y buscar un
+contacto humano en Meta (representante de publicidad vía Marketing Digital).
+No abrir casos nuevos: los cierran remitiendo al viejo.
 
 ## Bugs reales encontrados y corregidos (para no repetirlos)
 
@@ -962,7 +1032,7 @@ repo, hay que traerlos a mano.
 | 5. Router de botones y menú | ✅ Menú numerado, submenús, navegación a módulos, todo gratis |
 | 6. Infraestructura AWS (despliegue) | ✅ ECS Express Mode, conocimiento en S3, analítica en DynamoDB, presupuesto con bloqueo. Despliegue manual con `scripts/desplegar.sh` (el de GitHub Actions sigue bloqueado) |
 | 7. Flujo guiado de compra | 🟡 Chance, Astro, Chance Millonario, Doble Play Regional, Baloto, MiLoto y Betplay completos y probados en local (incluido contra los endpoints reales del backend de ventas). Falta: que el front lo implemente (incluidos `usos_modelo` y `sesion_id`), y las recetas de Lotería/Recargas/Paquetes/Recaudos si el negocio las quiere |
-| 9. Agente conversacional (`/v2/chat`) | 🟡 Funciona en local: entiende, recuerda, consulta, arma compras de 8 productos y recomienda. Falta integración del front, tabla de DynamoDB, despliegue y WhatsApp (ver "El agente") |
+| 9. Agente conversacional (`/v2/chat`) | 🟡 Desplegado en producción (Haiku 5.5 / Sonnet 5.5, voz y audio). Falta que el front lo integre; WhatsApp bloqueado por el permiso de Meta (ver "El agente") |
 | 8. Panel administrativo | 🟡 Backend listo: `/analitica/resumen` (con intención, tema y usuarios únicos), `/analitica/exportar` (CSV) y `/admin/conocimiento`. Lo construye el front administrativo |
 
 ## Despliegue (Fase 6) — cómo hacerlo
@@ -1068,8 +1138,8 @@ Pendientes chicos:
   servicio y el tag `:latest`).
 - **`CORS_ORIGINS`**: el valor por defecto en `config.py` y `.env.example`
   ya está restringido a `www.facilisimo.co` y `administrativo.facilisimo.co`.
-  Falta confirmar que la variable de entorno del servicio en ECS no lo pise
-  con `*`.
+  **La variable del servicio en ECS sí lo pisa con `*`** (verificado el 11
+  dic 2026, se abrió para las pruebas del agente): restaurarla al terminar.
 - **Dominio propio**: decidido no hacerlo por ahora (ver `DESPLIEGUE_AWS.md`
   § 6bis). Se usa la URL de AWS, que ya trae HTTPS.
 

@@ -14,3 +14,4 @@ env/
 
 # Muestras de voz generadas para escuchar (no van al repo)
 muestras_voz/
+.historico_resultados.json

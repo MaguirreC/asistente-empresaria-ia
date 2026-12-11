@@ -41,7 +41,9 @@ credenciales de AWS con acceso a Bedrock (Claude + Titan Embeddings).
 6. **El modelo nunca redacta un resultado de lotería** (bug #21). Lo
    escribe `resultados.texto_para_usuario` con el dato de la fuente, por la
    vía directa (`resultados_directos.py`) o reemplazando el texto del modelo
-   (`bedrock.stream_chat`). No relajar esto.
+   (`bedrock.stream_chat`). No relajar esto. Lo mismo con el histórico del
+   último año (`tools/historico.py`): la recomendación de números y "¿ya
+   cayó el 1238?" los redacta el código y siempre dicen que es azar.
 7. **El asistente nunca compra ni ve datos privados.** No recibe el token de
    sesión, solo `autenticado`. Para el saldo o el historial, lleva al usuario
    a la pantalla correspondiente.
