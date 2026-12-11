@@ -1,7 +1,7 @@
 """Llena la tabla del histórico de resultados (`app/tools/historico.py`).
 
-Trae de la fuente los números ganadores del último año, de todas las
-loterías, y reescribe la tabla de DynamoDB: un ítem por lotería (clave
+Trae los números ganadores del último año, de todas las loterías, por el
+proxy del backend de ventas (`/resultados/historico`), y reescribe la tabla de DynamoDB: un ítem por lotería (clave
 `loteria` = código, `nombre`, `sorteos` como texto JSON con
 [[fecha, número], ...] del más reciente al más antiguo) y un ítem `_meta`
 con `desde`, `hasta`, `actualizado` y `total`. Las loterías que ya no vienen
@@ -13,6 +13,11 @@ desde las 3:15. A mano:
 
     .venv\\Scripts\\python scripts/actualizar_historico.py            # actualiza
     .venv\\Scripts\\python scripts/actualizar_historico.py --estado   # solo consulta
+
+Por qué el proxy: la API de resultados solo acepta IPs permitidas y la
+Lambda sale por una IP de AWS que cambia (probado el 11 dic 2026: la
+conexión directa se queda colgada). El backend de ventas sale por una IP
+fija; es el mismo motivo de `/resultados/sorteos` y `/resultados/acumulados`.
 
 Solo usa la biblioteca estándar y boto3 (los dos vienen en el runtime de
 Python de Lambda): no importa nada de `app/`. Si se cambia el formato del
@@ -29,7 +34,9 @@ import boto3
 TABLA = os.environ.get("HISTORICO_TABLA", "asistente-ia-historico-resultados")
 REGION = os.environ.get("AWS_REGION", "us-east-1")
 URL = os.environ.get(
-    "RESULTADOS_HISTORICO_URL", "https://resultados.facilisimo.co/historicoResultados/"
+    "RESULTADOS_HISTORICO_URL",
+    "https://pda1g4win0.execute-api.us-east-1.amazonaws.com/pro/api/v1/"
+    "ventas-facilisimo/resultados/historico",
 )
 BOGOTA = timezone(timedelta(hours=-5))  # Colombia no tiene horario de verano
 TIMEOUT_SEGUNDOS = 60

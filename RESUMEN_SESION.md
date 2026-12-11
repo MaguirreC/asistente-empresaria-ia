@@ -606,14 +606,23 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 2. **`CORS_ORIGINS=*` en la tarea de producción** (se abrió para las
    pruebas). Volver a `www.facilisimo.co` y `administrativo.facilisimo.co`
    cuando terminen.
-3. **Histórico de resultados en producción** (sin crear): tabla DynamoDB
-   `asistente-ia-historico-resultados` (clave `loteria`, String), Lambda con
-   `scripts/actualizar_historico.py` (handler `actualizar_historico.lambda_handler`,
-   Python 3.12, timeout 2 min, permiso `dynamodb:Scan/BatchWriteItem/PutItem/DeleteItem`
-   sobre la tabla), EventBridge Scheduler `cron(0 3 * * ? *)` con zona
-   `America/Bogota`, y en la tarea `HISTORICO_TABLA` más
-   `dynamodb:Scan` para el rol. Sin la tabla el servicio consulta la fuente
-   (4 s) una vez al día por proceso y sigue funcionando.
+3. **Histórico de resultados** (creado el 11 dic 2026, falta el backend):
+   - La API de resultados **bloquea por IP**: desde la Lambda la conexión
+     directa se queda colgada. Va por el proxy del backend de ventas,
+     `GET /resultados/historico` (agregado el 11 dic en
+     `facilisimo-backend-ventas`, mismo patrón que `/resultados/sorteos`,
+     lectura de 30 s). **Sin desplegar**: hoy responde 401.
+   - Creado en AWS: tabla `asistente-ia-historico-resultados` (clave
+     `loteria`), Lambda `asistente-ia-actualizar-historico` (el script,
+     rol `asistente-ia-historico-lambda-role`, `RESULTADOS_HISTORICO_URL` =
+     el proxy) y EventBridge Scheduler `asistente-ia-actualizar-historico`
+     (`cron(0 3 * * ? *)`, `America/Bogota`, rol
+     `asistente-ia-historico-scheduler-role`). Hasta que el backend esté
+     desplegado, la Lambda falla cada noche y la tabla sigue vacía.
+   - Al desplegar el agente: `HISTORICO_TABLA` y `RESULTADOS_HISTORICO_URL`
+     (el proxy) en la tarea, y `dynamodb:Scan` sobre la tabla para
+     `asistente-ia-instance-role`. Sin la tabla, el servicio consulta la
+     URL una vez al día por proceso (unos 4 s).
 4. Activar `AGENTE_ANALITICA` si se quiere en el panel. Vocabulario
    personalizado de Transcribe, opcional.
 5. **WhatsApp**: bloqueado por Meta (ver "WhatsApp: caso con Meta" abajo).
