@@ -57,24 +57,23 @@ MIN_SORTEOS_RECOMENDAR = 20
 # El Quindío trae solo 38 (a la fuente le faltan semanas).
 MIN_SORTEOS_PRINCIPAL = 30
 
-MAX_FECHAS_LISTADAS = 8
+MAX_FECHAS_LISTADAS = 4
 
 # Lo que se le pide al modelo después de mostrar el bloque. Sin el "no la
 # repitas", cerraba con un segundo "recuerda que es azar"; y sin lo de
 # "arriba", con "ya te aparece en pantalla".
 _CIERRE = (
-    "Escribe solo UNA frase corta de cierre: sin repetir números, conteos ni "
-    "fechas, sin repetir que es azar y sin decir 'arriba' ni 'en pantalla'."
+    "Tu respuesta es SOLO una pregunta corta (máximo 12 palabras) para "
+    "ofrecerle armar la apuesta. Nada más: sin números, fechas ni conteos, "
+    "sin repetir que es azar, sin mencionar el sistema, 'arriba' ni 'en pantalla'."
 )
 
 _DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 _LOS_DIAS = ("los lunes", "los martes", "los miércoles", "los jueves", "los viernes",
              "los sábados", "los domingos")
 
-_AZAR = (
-    "_Es un sorteo al azar: que un número haya caído antes no lo hace más "
-    "probable en el próximo._"
-)
+# Corta y sin formato: el banco de pruebas no pinta la cursiva con "_".
+_AZAR = "Recuerda que es azar: lo que cayó antes no lo hace más probable."
 
 
 @dataclass
@@ -230,10 +229,6 @@ def _fecha(iso: str) -> str:
     return f"{_DIAS[d.weekday()]} {d:%d/%m/%Y}"
 
 
-def _corta(iso: str) -> str:
-    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y")
-
-
 def _veces(n: int) -> str:
     return "1 vez" if n == 1 else f"{n} veces"
 
@@ -244,8 +239,27 @@ def _lista(cosas: list[str]) -> str:
     return ", ".join(cosas[:-1]) + " y " + cosas[-1]
 
 
+# La fuente trae los nombres en mayúsculas y sin tildes.
+_TILDES = {
+    "Medellin": "Medellín", "Boyaca": "Boyacá", "Quindio": "Quindío",
+    "Bogota": "Bogotá", "Dia": "Día", "Manana": "Mañana", "Fantastica": "Fantástica",
+    "Saman": "Samán", "De": "de", "Del": "del",
+}
+
+
 def _nombre(lot: dict) -> str:
-    return lot["nombre"].title().replace("Lot ", "Lotería ").replace("Loteria ", "Lotería ")
+    """'Medellín', 'Chontico Noche', 'Pijao de Oro': corto, como lo dice la
+    gente ('LOTERIA MEDELLIN' -> 'Medellín')."""
+    palabras = lot["nombre"].title().split()
+    if len(palabras) > 1 and palabras[0] in ("Loteria", "Lot"):
+        palabras = palabras[1:]
+        # 'LOTERIA DEL CAUCA' -> 'Cauca'
+        if len(palabras) > 1 and palabras[0] in ("Del", "De"):
+            palabras = palabras[1:]
+    palabras = [_TILDES.get(p, p) for p in palabras]
+    if palabras:
+        palabras[0] = palabras[0][0].upper() + palabras[0][1:]
+    return " ".join(palabras)
 
 
 # ---------------------------------------------------------------------------
@@ -331,34 +345,15 @@ def _mas_frecuentes(valores: list[str], cuantos: int) -> list[tuple[str, int]]:
     return [(v, conteo[v]) for v in orden[:cuantos]]
 
 
-def _bloque_recomendacion(lot: dict) -> str:
+def _calcular(lot: dict) -> tuple[str, list[str]]:
+    """(número recomendado, las 3 terminaciones que más han caído). El
+    número se arma con la cifra que más ha salido en cada posición."""
     sorteos = lot["sorteos"]
     largo = Counter(len(n) for _, n in sorteos).most_common(1)[0][0]
     numeros = [n for _, n in sorteos if len(n) == largo]
-
     sugerido = "".join(_mas_frecuentes([n[i] for n in numeros], 1)[0][0] for i in range(largo))
-    terminaciones = _mas_frecuentes([n[-2:] for n in numeros], 3)
-    repetidos = [(n, k) for n, k in _mas_frecuentes(numeros, 3) if k >= 2]
-
-    desde, hasta = sorteos[-1][0], sorteos[0][0]
-    lineas = [
-        f"**{_nombre(lot)}** ({len(numeros)} sorteos, del {_corta(desde)} al {_corta(hasta)}):",
-        f"- Número recomendado: **{sugerido}**, armado con la cifra que más ha "
-        f"salido en cada posición.",
-    ]
-    if terminaciones:
-        lineas.append(
-            "- Terminaciones que más han caído: "
-            + _lista([f"**{t}** ({_veces(k)})" for t, k in terminaciones]) + "."
-        )
-    if repetidos:
-        lineas.append(
-            f"- Números de {largo} cifras que se repitieron: "
-            + _lista([f"**{n}** ({_veces(k)})" for n, k in repetidos]) + "."
-        )
-    if "astro" in _normalizar(lot["nombre"]):
-        lineas.append("- El histórico no trae los signos: el signo lo eliges tú.")
-    return "\n".join(lineas)
+    terminaciones = [t for t, _ in _mas_frecuentes([n[-2:] for n in numeros], 3)]
+    return sugerido, terminaciones
 
 
 def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str | None, str]:
@@ -378,7 +373,7 @@ def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str 
         if len(codigos) > 1:
             nombres = _lista([_nombre(h.loterias[c]) for c in codigos])
             return None, f"'{loteria}' coincide con varias: {nombres}. Pregúntale cuál."
-        titulo = "Lo que más ha caído en el último año"
+        cuando = ""
     else:
         dia_semana = _dia_semana(dia, ahora)
         if dia_semana is None:
@@ -389,7 +384,7 @@ def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str 
                 f"Ninguna lotería principal juega {_LOS_DIAS[dia_semana]}. Ofrécele "
                 "analizar una diaria (Chontico, Sinuano, Dorado…) si la nombra."
             )
-        titulo = f"Las principales de {_LOS_DIAS[dia_semana]}: lo que más ha caído en el último año"
+        cuando = "hoy" if dia_semana == ahora.weekday() else _LOS_DIAS[dia_semana]
 
     pocas = [c for c in codigos if len(h.loterias[c]["sorteos"]) < MIN_SORTEOS_RECOMENDAR]
     if pocas and len(pocas) == len(codigos):
@@ -399,13 +394,26 @@ def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str 
         )
     codigos = [c for c in codigos if c not in pocas]
 
-    bloque = f"**{titulo}**\n\n" + "\n\n".join(
-        _bloque_recomendacion(h.loterias[c]) for c in codigos
-    ) + f"\n\n{_AZAR}"
+    if len(codigos) == 1:
+        lot = h.loterias[codigos[0]]
+        sugerido, terminaciones = _calcular(lot)
+        bloque = (
+            f"Para **{_nombre(lot)}** te recomiendo el **{sugerido}**: se arma con las "
+            "cifras que más han salido en el último año. Las terminaciones que más "
+            f"caen son {_lista(terminaciones)}."
+        )
+        if "astro" in _normalizar(lot["nombre"]):
+            bloque += " El signo lo eliges tú."
+    else:
+        lineas = [f"Para las principales de {cuando}, según lo que más ha caído en el último año:"]
+        for c in codigos:
+            lineas.append(f"- **{_nombre(h.loterias[c])}**: {_calcular(h.loterias[c])[0]}")
+        bloque = "\n".join(lineas)
+    bloque += f"\n\n{_AZAR}"
     return bloque, (
         "El sistema ya le muestra a la persona la recomendación con todas las "
-        f"cifras y la aclaración de que es azar. {_CIERRE} Por ejemplo, "
-        "ofrécele armar la apuesta con el número recomendado o con el que prefiera."
+        f"cifras y la aclaración de que es azar. {_CIERRE} Por ejemplo: "
+        "\"¿Te dejo armada la apuesta con alguno de esos números?\""
     )
 
 
@@ -423,7 +431,7 @@ def buscar_numero(numero: str | None, loteria: str | None = None) -> tuple[str |
         return None, "No se pudo consultar el histórico de resultados en este momento."
 
     codigos = list(h.loterias)
-    donde = "en ninguna lotería"
+    donde = ""
     if loteria and loteria.strip():
         codigos = _candidatas(h, loteria)
         if not codigos:
@@ -432,8 +440,6 @@ def buscar_numero(numero: str | None, loteria: str | None = None) -> tuple[str |
             donde = f"en {_nombre(h.loterias[codigos[0]])}"
         else:
             donde = f"en {_lista([_nombre(h.loterias[c]) for c in codigos])}"
-
-    revisados = sum(len(h.loterias[c]["sorteos"]) for c in codigos)
 
     def apariciones(cond) -> list[tuple[str, str, str]]:
         """(fecha, nombre, número ganador), del más reciente al más antiguo."""
@@ -445,48 +451,40 @@ def buscar_numero(numero: str | None, loteria: str | None = None) -> tuple[str |
             reverse=True,
         )
 
-    lineas = [f"**El {numero} en el último año** ({revisados:,} sorteos revisados)".replace(",", ".")]
+    # Con una lotería dicha, la frase ya la nombra y cada fecha va sola.
+    en = f" {donde}" if donde else ""
+
+    def cuando(f: str, nombre: str) -> str:
+        return f"el {_fecha(f)}" if en else f"en {nombre} el {_fecha(f)}"
 
     if len(numero) >= 3:
         exactas = apariciones(lambda n: n == numero)
         if exactas:
-            fechas = [f"{nombre}, el {_fecha(f)}" for f, nombre, _ in exactas[:MAX_FECHAS_LISTADAS]]
+            fechas = [cuando(f, nombre) for f, nombre, _ in exactas[:MAX_FECHAS_LISTADAS]]
             mas = len(exactas) - MAX_FECHAS_LISTADAS
-            lineas.append(f"- Cayó **{_veces(len(exactas))}**: " + "; ".join(fechas)
-                          + (f"; y {mas} más." if mas > 0 else "."))
+            texto = (f"El **{numero}** cayó {_veces(len(exactas))}{en} en el último año: "
+                     + _lista(fechas + ([f"{mas} más"] if mas > 0 else [])) + ".")
         else:
-            lineas.append(f"- No ha caído {donde} como número ganador.")
-
-    if len(numero) == 4:
-        # Las 3 últimas cifras: lo que cuenta en el chance a 3 cifras.
-        tres = apariciones(lambda n: len(n) == 4 and n[-3:] == numero[-3:] and n != numero)
-        if tres:
-            f, nombre, n = tres[0]
-            lineas.append(
-                f"- Sus 3 últimas cifras ({numero[-3:]}) cayeron en otro número "
-                f"{_veces(len(tres))}; la más reciente, {nombre} con el {n}, el {_fecha(f)}."
-            )
-    if len(numero) == 3:
-        # En las loterías de 4 cifras, como terminación.
-        tres = apariciones(lambda n: len(n) == 4 and n[-3:] == numero)
-        if tres:
-            f, nombre, n = tres[0]
-            lineas.append(
-                f"- Como 3 últimas cifras de un número de 4 cayó {_veces(len(tres))}; "
-                f"la más reciente, {nombre} con el {n}, el {_fecha(f)}."
-            )
-    if len(numero) == 2:
+            texto = f"El **{numero}** no ha caído{en} en el último año."
+            # Las 3 últimas cifras: lo que cuenta en el chance a 3 cifras.
+            fin = numero[-3:]
+            tres = apariciones(lambda n: len(n) == 4 and n[-3:] == fin and n != numero)
+            if tres:
+                f, nombre, n = tres[0]
+                que = "Sus 3 últimas cifras" if len(numero) == 4 else "Como 3 últimas cifras"
+                texto += (f" {que} ({fin}) sí: {_veces(len(tres))}, la última "
+                          f"{cuando(f, nombre)} con el {n}.")
+    else:
         dos = apariciones(lambda n: n[-2:] == numero)
         if dos:
             f, nombre, n = dos[0]
-            lineas.append(
-                f"- Como terminación (2 últimas cifras) cayó {_veces(len(dos))}; "
-                f"la más reciente, {nombre} con el {n}, el {_fecha(f)}."
-            )
+            texto = (f"Como terminación, el **{numero}** cayó {_veces(len(dos))}{en} en el "
+                     f"último año; la última {cuando(f, nombre)} con el {n}.")
         else:
-            lineas.append(f"- No ha caído como terminación {donde}.")
+            texto = f"Como terminación, el **{numero}** no ha caído{en} en el último año."
 
-    return "\n".join(lineas) + f"\n\n{_AZAR}", (
+    return f"{texto}\n\n{_AZAR}", (
         "El sistema ya le muestra a la persona cuándo y dónde cayó ese número, "
-        f"con la aclaración de que es azar. {_CIERRE} Por ejemplo, ofrécele jugarlo."
+        f"con la aclaración de que es azar. {_CIERRE} Por ejemplo: "
+        "\"¿Quieres que te arme una apuesta con ese número?\""
     )
