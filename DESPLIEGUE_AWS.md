@@ -331,6 +331,24 @@ Otros modos:
 ECS levanta la versión nueva y solo le manda tráfico cuando pasa el health
 check: **el despliegue no corta el servicio**.
 
+**Velocidad del despliegue (11 dic 2026).** El servicio venía con la
+estrategia CANARY de Express Mode: 5 % del tráfico a la versión nueva, 3 min
+de espera y otros 3 min de *bake*. De ~10 min por despliegue, ~7,5 eran esa
+espera fija. Se dejaron las dos esperas en 0:
+
+```bash
+aws ecs update-service --cluster default --service asistente-ia \
+  --deployment-configuration '{"deploymentCircuitBreaker":{"enable":true,"rollback":true},"maximumPercent":200,"minimumHealthyPercent":100,"alarms":{"alarmNames":["default/asistente-ia/RollbackAlarm"],"rollback":true,"enable":true},"strategy":"CANARY","bakeTimeInMinutes":0,"canaryConfiguration":{"canaryPercent":5.0,"canaryBakeTimeInMinutes":0}}'
+```
+
+ROLLING no se puede: Express Mode lo rechaza ("not supported for
+ExpressGatewayServices"). Siguen el circuit breaker y la alarma de rollback,
+y `minimumHealthyPercent: 100` (la tarea vieja no se apaga hasta que la nueva
+pasa el health check). Lo que se pierde es el rato en que la versión nueva
+recibía poco tráfico: si sale mal, `scripts/desplegar.sh --rollback`.
+⚠️ Revisar que `aws ecs update-express-gateway-service` (cambio de variables)
+no devuelva las esperas a 3 min; si lo hace, repetir el comando de arriba.
+
 > ⚠️ **Producción lee la base de conocimiento de S3**
 > (`KNOWLEDGE_S3_BUCKET=asistente-ia-conocimiento`), no de la imagen. Un cambio
 > en `app/knowledge/*.md` **no llega con el despliegue**: hay que subirlo con

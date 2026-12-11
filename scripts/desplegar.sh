@@ -102,7 +102,7 @@ verificar_salud() {
 
 esperar_y_verificar() {
     local digest_esperado="$1"
-    paso "Esperando a que ECS reemplace la tarea (suele tardar 2-5 minutos)"
+    paso "Esperando a que ECS reemplace la tarea (suele tardar 2-3 minutos)"
     if ! aws_ ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICIO"; then
         aviso "El servicio no se estabilizó. Últimos eventos de ECS:"
         aws_ ecs describe-services --cluster "$CLUSTER" --services "$SERVICIO" \

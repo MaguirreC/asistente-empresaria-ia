@@ -583,8 +583,9 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 
 ### Estado en producción (verificado el 11 dic 2026)
 
-- **Corre `71cd9c8`**, desplegado el 11 dic 2026 a las 9:39 (rollback:
-  `previo-20261211-0939`, que es `ff96097`). Tarea ECS
+- **Corre `27299e2`**, desplegado el 11 dic 2026 a las 10:03 (rollback:
+  `previo-20261211-1003`, que es `71cd9c8`; antes `previo-20261211-0939`
+  = `ff96097`). Tarea ECS
   `default-asistente-ia:39` con `AGENTE_ACTIVO=true`,
   `AGENTE_TABLA_CONVERSACIONES=asistente-ia-agente-conversaciones`,
   `HISTORICO_TABLA=asistente-ia-historico-resultados` y
@@ -596,6 +597,10 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
   variables; se cambian con `aws ecs update-express-gateway-service
   --cli-input-json` mandando el `primaryContainer` completo (todas las
   variables, no solo las nuevas), y eso crea otra revisión de la tarea.
+- **Despliegue más rápido:** el canary de Express Mode quedó sin esperas
+  (`canaryBakeTimeInMinutes` y `bakeTimeInMinutes` en 0, 11 dic 2026); antes
+  sumaban ~7,5 min fijos por despliegue. ROLLING no lo permite Express Mode.
+  Detalle en `DESPLIEGUE_AWS.md` § 6.
 - **Login y pago:** armar compras no pide sesión; pagar sí. Sin sesión, el
   agente dice que las compras quedan listas, muestra el botón de iniciar
   sesión y vuelve a llamar `ir_a_pagar` cuando la persona regresa. No cambió
