@@ -606,19 +606,20 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 2. **`CORS_ORIGINS=*` en la tarea de producción** (se abrió para las
    pruebas). Volver a `www.facilisimo.co` y `administrativo.facilisimo.co`
    cuando terminen.
-3. **Histórico de resultados** (creado el 11 dic 2026, falta el backend):
+3. **Histórico de resultados** (funcionando desde el 11 dic 2026, falta el agente):
    - La API de resultados **bloquea por IP**: desde la Lambda la conexión
      directa se queda colgada. Va por el proxy del backend de ventas,
      `GET /resultados/historico` (agregado el 11 dic en
      `facilisimo-backend-ventas`, mismo patrón que `/resultados/sorteos`,
-     lectura de 30 s). **Sin desplegar**: hoy responde 401.
+     lectura de 30 s). Desplegado el 11 dic (commit `0087b17`).
    - Creado en AWS: tabla `asistente-ia-historico-resultados` (clave
      `loteria`), Lambda `asistente-ia-actualizar-historico` (el script,
      rol `asistente-ia-historico-lambda-role`, `RESULTADOS_HISTORICO_URL` =
      el proxy) y EventBridge Scheduler `asistente-ia-actualizar-historico`
      (`cron(0 3 * * ? *)`, `America/Bogota`, rol
-     `asistente-ia-historico-scheduler-role`). Hasta que el backend esté
-     desplegado, la Lambda falla cada noche y la tabla sigue vacía.
+     `asistente-ia-historico-scheduler-role`). Primera carga el 11 dic a
+     las 9:27: 63 loterías, 9.766 sorteos. A mano:
+     `aws lambda invoke --function-name asistente-ia-actualizar-historico salida.json`.
    - Al desplegar el agente: `HISTORICO_TABLA` y `RESULTADOS_HISTORICO_URL`
      (el proxy) en la tarea, y `dynamodb:Scan` sobre la tabla para
      `asistente-ia-instance-role`. Sin la tabla, el servicio consulta la
