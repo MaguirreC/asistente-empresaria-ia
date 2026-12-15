@@ -11,7 +11,7 @@ import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -270,21 +270,40 @@ def _verificar_knowledge_s3() -> None:
         )
 
 
+def _fechas_del_periodo(dias: int, desde: date | None, hasta: date | None) -> list[str]:
+    try:
+        return analitica.fechas_del_periodo(dias, desde, hasta)
+    except analitica.PeriodoInvalido as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/analitica/resumen")
-def analitica_resumen(dias: int = 7, x_admin_key: str = Header(default="")):
+def analitica_resumen(
+    dias: int = 7,
+    desde: date | None = None,
+    hasta: date | None = None,
+    x_admin_key: str = Header(default=""),
+):
     """Métricas de uso para el panel administrativo.
 
     **Protegido:** expone las preguntas que escribieron los usuarios, así que
     no puede quedar abierto como el resto de la API. Se exige una clave
     compartida en la cabecera `X-Admin-Key`.
+
+    El período es `dias` (los últimos N días) o un rango `desde`/`hasta`
+    (YYYY-MM-DD, ambos incluidos), que tiene prioridad.
     """
     _verificar_admin_key(x_admin_key)
-    dias = max(1, min(dias, 90))  # el TTL de los registros es de 90 días
-    return analitica.resumen(dias)
+    return analitica.resumen(_fechas_del_periodo(dias, desde, hasta))
 
 
 @app.get("/analitica/exportar")
-def analitica_exportar(dias: int = 7, x_admin_key: str = Header(default="")):
+def analitica_exportar(
+    dias: int = 7,
+    desde: date | None = None,
+    hasta: date | None = None,
+    x_admin_key: str = Header(default=""),
+):
     """Todas las consultas del período en CSV, para analizarlas en Excel.
 
     Distinto de `/analitica/resumen`: ese devuelve agregados y recorta sus
@@ -295,10 +314,10 @@ def analitica_exportar(dias: int = 7, x_admin_key: str = Header(default="")):
     usuarios (enmascarado, pero suyo), así que exige `X-Admin-Key`.
     """
     _verificar_admin_key(x_admin_key)
-    dias = max(1, min(dias, 90))
-    nombre = f"facibot-consultas-{datetime.now(timezone.utc):%Y%m%d}-{dias}d.csv"
+    fechas = _fechas_del_periodo(dias, desde, hasta)
+    nombre = f"facibot-consultas-{fechas[0]}_a_{fechas[-1]}.csv"
     return StreamingResponse(
-        analitica.exportar_csv(dias),
+        analitica.exportar_csv(fechas),
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{nombre}"',

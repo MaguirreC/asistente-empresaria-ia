@@ -29,7 +29,7 @@ import re
 import time
 import unicodedata
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 
 import boto3
@@ -192,14 +192,52 @@ def _items_del_dia(fecha: str) -> list[dict]:
     return items
 
 
-def resumen(dias: int = 7) -> dict:
-    """Métricas agregadas de los últimos `dias` días.
+class PeriodoInvalido(ValueError):
+    """El rango pedido no tiene sentido (p. ej. `desde` posterior a `hasta`)."""
+
+
+def fechas_del_periodo(
+    dias: int = 7, desde: date | None = None, hasta: date | None = None
+) -> list[str]:
+    """Días (YYYY-MM-DD, del más viejo al más nuevo) que cubre el reporte.
+
+    Sin `desde`/`hasta` son los últimos `dias` días, como siempre. Con un
+    rango, se usa ese rango tal cual, pero recortado a lo que existe: nada
+    después de hoy ni antes de la retención (los registros expiran solos, así
+    que pedir más atrás solo devolvería días vacíos que parecen "cero uso").
+    Si llega solo uno de los dos extremos, el otro se completa con `dias`.
+    """
+    hoy = datetime.now(timezone.utc).date()
+    primero_retenido = hoy - timedelta(days=settings.analitica_dias_retencion - 1)
+
+    if desde is None and hasta is None:
+        dias = max(1, min(dias, settings.analitica_dias_retencion))
+        hasta, desde = hoy, hoy - timedelta(days=dias - 1)
+    elif desde is None:
+        desde = hasta - timedelta(days=max(1, dias) - 1)
+    elif hasta is None:
+        hasta = min(hoy, desde + timedelta(days=max(1, dias) - 1))
+
+    if desde > hasta:
+        raise PeriodoInvalido("La fecha inicial no puede ser posterior a la final.")
+
+    desde, hasta = max(desde, primero_retenido), min(hasta, hoy)
+    if desde > hasta:
+        raise PeriodoInvalido(
+            f"Solo hay datos de los últimos {settings.analitica_dias_retencion} días."
+        )
+    return [
+        (desde + timedelta(days=i)).strftime("%Y-%m-%d")
+        for i in range((hasta - desde).days + 1)
+    ]
+
+
+def resumen(fechas: list[str]) -> dict:
+    """Métricas agregadas de los días de `fechas` (ver `fechas_del_periodo`).
 
     Se consulta día por día (la partición es la fecha) y se agrega en memoria:
     con este volumen es más simple y barato que mantener contadores aparte.
     """
-    hoy = datetime.now(timezone.utc).date()
-    fechas = [(hoy - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(dias)]
 
     por_dia: list[dict] = []
     sin_respuesta: list[dict] = []
@@ -223,7 +261,7 @@ def resumen(dias: int = 7) -> dict:
     cruce: dict[str, dict[str, int]] = {i: {} for i in categorias.INTENCIONES}
     problemas: list[dict] = []
 
-    for fecha in reversed(fechas):
+    for fecha in fechas:
         items = _items_del_dia(fecha)
 
         del_router = sum(1 for i in items if i.get("origen") == "router")
@@ -281,7 +319,9 @@ def resumen(dias: int = 7) -> dict:
         })
 
     return {
-        "dias": dias,
+        "dias": len(fechas),
+        "desde": fechas[0],
+        "hasta": fechas[-1],
         "total_consultas": total,
         "resueltas_por_router": total_router,
         # El dato que justifica la arquitectura: cuántas no costaron nada.
@@ -351,7 +391,7 @@ def _celda(valor) -> str:
     return "'" + texto if texto.startswith(_PELIGROSOS) else texto
 
 
-def exportar_csv(dias: int = 7):
+def exportar_csv(fechas: list[str]):
     """Genera el CSV del período fila por fila.
 
     Es un generador y no un string a propósito: 90 días de consultas no tienen
@@ -377,9 +417,7 @@ def exportar_csv(dias: int = 7):
     escritor.writerow(_COLUMNAS)
     yield "﻿" + volcar()
 
-    hoy = datetime.now(timezone.utc).date()
-    for i in reversed(range(dias)):
-        fecha = (hoy - timedelta(days=i)).strftime("%Y-%m-%d")
+    for fecha in fechas:
         for item in _items_del_dia(fecha):
             intencion, tema = categorias.clasificar(item)
             escritor.writerow([
