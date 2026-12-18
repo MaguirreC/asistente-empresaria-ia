@@ -120,6 +120,21 @@ class ChatVozRequest(BaseModel):
     sesion_id: str | None = None
 
 
+class WhatsappMensajeRequest(BaseModel):
+    """Cuerpo de `POST /v2/whatsapp/mensaje`: lo manda el conector de
+    WhatsApp (BuilderBot, carpeta `whatsapp/`), nunca el navegador.
+
+    La conversación es `wa:<telefono>`: WhatsApp no manda historial, así que
+    el número es la llave. Por eso el endpoint exige `X-Conector-Key`.
+    Llega texto (`mensaje`) o una nota de voz (`audio_base64`), no ambos.
+    Las notas de WhatsApp son Ogg/Opus.
+    """
+    telefono: str = Field(..., pattern=r"^\d{8,15}$")
+    mensaje: str | None = Field(default=None, min_length=1, max_length=2000)
+    audio_base64: str | None = Field(default=None, min_length=1, max_length=8_000_000)
+    formato: Literal["ogg", "wav"] = "ogg"
+
+
 class OpcionMenu(BaseModel):
     """Una opción rápida del menú inicial.
 

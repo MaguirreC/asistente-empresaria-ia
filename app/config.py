@@ -73,6 +73,13 @@ class Settings(BaseSettings):
     # datos queden públicos por un descuido de configuración.
     admin_api_key: str = ""
 
+    # Clave del conector de WhatsApp (BuilderBot, carpeta `whatsapp/`), en la
+    # cabecera `X-Conector-Key` de `POST /v2/whatsapp/mensaje`. Ese endpoint
+    # recibe el teléfono y continúa su conversación (`wa:<teléfono>`): sin
+    # clave, cualquiera podría leer la de otro número. Vacía = endpoint
+    # deshabilitado (503), igual que el panel con `admin_api_key`.
+    whatsapp_conector_key: str = ""
+
     # Tope de mensajes por conversación, para frenar el uso como chat personal.
     # Se puede apagar puntualmente con LIMITE_MENSAJES_ACTIVO=false en el .env
     # para depurar una conversación larga, pero en producción va encendido.

@@ -314,7 +314,8 @@ def responder(
         # interpreta mejor.
         eleccion = modelos.avanzado("voz")
     mensajes = conv.para_el_modelo() + [
-        {"role": "user", "content": contexto_del_turno(texto, autenticado, modulo, por_voz)}
+        {"role": "user", "content": contexto_del_turno(
+            texto, autenticado, modulo, por_voz, canal=conv.id.split(":", 1)[0])}
     ]
     jugado = resultados_directos._numero_jugado(texto)[:2] if pide_resultado else (None, None)
     turno = _Turno(

@@ -8,6 +8,7 @@ import base64
 import binascii
 import json
 import logging
+import re
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -67,6 +68,7 @@ from app.schemas import (
     DocumentoResumen,
     GuardarDocumentoRequest,
     HealthResponse,
+    WhatsappMensajeRequest,
 )
 from app.session_limit import MENSAJE_LIMITE_ALCANZADO, excede_limite
 
@@ -792,18 +794,18 @@ def chat(request: ChatRequest):
     )
 
 
-# --- Agente conversacional (en desarrollo) ---------------------------------
+# --- Agente conversacional ---------------------------------------------------
 @app.post("/v2/chat")
 def chat_agente(request: ChatAgenteRequest):
     """El agente: sin router, menús ni flujos. Ver app/agente/__init__.py.
 
-    Solo existe con `AGENTE_ACTIVO=true` (en producción responde 404). Mismos
+    Solo existe con `AGENTE_ACTIVO=true` (si no, responde 404). Mismos
     eventos SSE que `/chat` (`delta`, `descartar`, `progreso`, `navegacion`,
     `usage`, `error`, `done`) más `conversacion` (siempre el primero: el id
     que el front reenvía), `formulario`, `carrito` y `pago`; `usage` trae
     además `modelo`. Contrato: CONTRATO_FRONT_AGENTE.md.
     """
-    return _respuesta_agente(request, request.mensaje, audio=None)
+    return _sse_agente(request, request.mensaje, audio=None)
 
 
 @app.post("/v2/chat/voz")
@@ -811,114 +813,220 @@ def chat_agente_voz(request: ChatVozRequest):
     """Una nota de voz: se transcribe con Amazon Transcribe y sigue igual que
     `/v2/chat`. Antes de la respuesta llega `{"transcripcion": "..."}`, para
     que el chat muestre lo que se entendió como mensaje de la persona."""
+    return _sse_agente(request, None, audio=_audio_de_base64(request.audio_base64))
+
+
+@app.post("/v2/whatsapp/mensaje")
+def whatsapp_mensaje(
+    request: WhatsappMensajeRequest,
+    x_conector_key: str = Header(default=""),
+):
+    """Un mensaje de WhatsApp, desde el conector (BuilderBot, carpeta
+    `whatsapp/`). Responde JSON, no SSE: WhatsApp no muestra la respuesta
+    letra por letra, así que el conector espera el turno completo.
+
+    Exige `X-Conector-Key`: la conversación es `wa:<telefono>` y sin clave
+    cualquiera podría continuar (y leer) la de otro número.
+
+    Respuesta: `texto` (lo que se le envía a la persona), `transcripcion` si
+    fue nota de voz, `audio` (la respuesta hablada en Ogg/Opus, listo para
+    mandar como nota de voz), `carrito` y `pago` tal como en `/v2/chat`, y `navegacion` como lista
+    (pueden llegar varios botones), y
+    `error` si el turno falló (entonces `texto` trae el mensaje para la
+    persona).
+    """
+    if not settings.whatsapp_conector_key:
+        raise HTTPException(
+            status_code=503,
+            detail="El canal de WhatsApp no está habilitado: falta WHATSAPP_CONECTOR_KEY.",
+        )
+    if not secrets.compare_digest(x_conector_key, settings.whatsapp_conector_key):
+        raise HTTPException(status_code=401, detail="Clave del conector inválida.")
+    if bool(request.mensaje) == bool(request.audio_base64):
+        raise HTTPException(status_code=422, detail="Manda `mensaje` o `audio_base64`, uno de los dos.")
+    audio = _audio_de_base64(request.audio_base64) if request.audio_base64 else None
+
+    salida: dict = {"texto": ""}
+    for datos in _eventos_agente(
+        conversacion_id=f"wa:{request.telefono}",
+        canal="wa",
+        mensaje=request.mensaje,
+        audio=audio,
+        formato_audio=request.formato,
+        autenticado=False,
+        modulo=None,
+        sesion_id=None,
+    ):
+        if "delta" in datos:
+            salida["texto"] += datos["delta"]
+        elif "descartar" in datos:
+            salida["texto"] = ""
+        elif "error" in datos:
+            salida["error"] = datos["error"]
+            salida["texto"] = salida["texto"] or datos["error"]
+        elif "navegacion" in datos:
+            # Pueden llegar varios (p. ej. ingreso y registro).
+            salida.setdefault("navegacion", []).append(datos["navegacion"])
+        else:
+            for clave in ("transcripcion", "audio", "carrito", "pago"):
+                if clave in datos:
+                    salida[clave] = datos[clave]
+    salida["texto"] = _formato_whatsapp(salida["texto"])
+    return salida
+
+
+def _formato_whatsapp(texto: str) -> str:
+    """Markdown del agente → formato de WhatsApp: `**x**` → `*x*` (negrita)
+    y `[texto](url)` → `texto: url` (WhatsApp no tiene enlaces con nombre)."""
+    texto = re.sub(r"\*\*(.+?)\*\*", r"*\1*", texto)
+    texto = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1: \2", texto)
+    return texto.strip()
+
+
+def _audio_de_base64(audio_base64: str) -> bytes:
     try:
-        audio = base64.b64decode(request.audio_base64, validate=True)
+        return base64.b64decode(audio_base64, validate=True)
     except (binascii.Error, ValueError):
         raise HTTPException(status_code=422, detail="audio_base64 no es base64 válido")
-    return _respuesta_agente(request, None, audio=audio)
 
 
-def _respuesta_agente(request, mensaje: str | None, audio: bytes | None):
+def _sse_agente(request, mensaje: str | None, audio: bytes | None):
+    """`/v2/chat` y `/v2/chat/voz`: los eventos del turno como SSE."""
+    eventos = _eventos_agente(
+        conversacion_id=request.conversacion_id,
+        canal="web",
+        mensaje=mensaje,
+        audio=audio,
+        formato_audio="wav",
+        autenticado=request.autenticado,
+        modulo=request.contexto.modulo if request.contexto else None,
+        sesion_id=request.sesion_id,
+    )
+
+    def sse():
+        for datos in eventos:
+            yield f"data: {json.dumps(datos, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        sse(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _eventos_agente(
+    *,
+    conversacion_id: str | None,
+    canal: str,
+    mensaje: str | None,
+    audio: bytes | None,
+    formato_audio: str,
+    autenticado: bool,
+    modulo: str | None,
+    sesion_id: str | None,
+):
+    """Un turno del agente como eventos (dicts), comunes a la web (SSE) y a
+    WhatsApp (JSON). La validación y la carga de la conversación van aquí,
+    fuera del generador, para que el 404 salga como respuesta HTTP y no a
+    mitad del stream."""
     if not settings.agente_activo:
         raise HTTPException(status_code=404, detail="Not Found")
 
     # Import diferido: si algo del agente fallara al importar, `/chat` y el
     # resto del servicio arrancan igual.
+    from app.agente import memoria
+
+    conv = memoria.cargar_o_crear(conversacion_id, canal=canal)
+    return _turno_agente(
+        conv, mensaje, audio, formato_audio, autenticado, modulo, sesion_id,
+    )
+
+
+def _turno_agente(conv, mensaje, audio, formato_audio, autenticado, modulo, sesion_id):
     from app.agente import memoria, nucleo, voz
 
-    conv = memoria.cargar_o_crear(request.conversacion_id, canal="web")
-    modulo = request.contexto.modulo if request.contexto else None
+    texto = mensaje
+    acumulado = ""
+    costo = 0.0
+    modelo = None
+    destino = None
+    try:
+        yield {"conversacion": conv.id}
+        if audio is not None:
+            yield {"progreso": "Escuchando tu nota de voz…"}
+            try:
+                texto = voz.transcribir(audio, formato=formato_audio)
+            except voz.VozError as e:
+                # No se guarda nada en la conversación: no hubo mensaje.
+                acumulado = str(e)
+                yield {"delta": acumulado}
+                return
+            yield {"transcripcion": texto}
+        for evento in nucleo.responder(
+            conv, texto, autenticado, modulo, por_voz=audio is not None
+        ):
+            if evento.tipo == "texto":
+                acumulado += evento.valor
+                yield {"delta": evento.valor}
+            elif evento.tipo == "descartar":
+                acumulado = ""
+                yield {"descartar": True}
+            elif evento.tipo == "progreso":
+                yield {"progreso": evento.valor}
+            elif evento.tipo == "navegacion":
+                destino = evento.valor
+                yield {"navegacion": evento.valor}
+            elif evento.tipo == "formulario":
+                yield {"formulario": evento.valor}
+            elif evento.tipo == "carrito":
+                # Todas las compras listas de la conversación, no solo
+                # las de este mensaje.
+                yield {"carrito": evento.valor}
+            elif evento.tipo == "pago":
+                # La persona pidió pagar: el front llena su carrito real
+                # con estas compras y abre el modal de pago.
+                yield {"pago": evento.valor}
+            elif evento.tipo == "modelo":
+                modelo = evento.valor
+            elif evento.tipo == "costo":
+                costo = evento.valor
+                yield {"usage": {"costo_usd": costo, "modelo": modelo}}
+        if audio is not None and acumulado and settings.agente_voz_respuesta:
+            # Quien habló recibe también la respuesta hablada. Si Polly
+            # falla, no pasa nada: el texto ya llegó.
+            from app.agente import habla
 
-    def sse(datos: dict) -> str:
-        return f"data: {json.dumps(datos, ensure_ascii=False)}\n\n"
-
-    def event_stream():
-        texto = mensaje
-        acumulado = ""
-        costo = 0.0
-        modelo = None
-        destino = None
-        try:
-            yield sse({"conversacion": conv.id})
-            if audio is not None:
-                yield sse({"progreso": "Escuchando tu nota de voz…"})
-                try:
-                    texto = voz.transcribir(audio)
-                except voz.VozError as e:
-                    # No se guarda nada en la conversación: no hubo mensaje.
-                    acumulado = str(e)
-                    yield sse({"delta": acumulado})
-                    return
-                yield sse({"transcripcion": texto})
-            for evento in nucleo.responder(
-                conv, texto, request.autenticado, modulo, por_voz=audio is not None
-            ):
-                if evento.tipo == "texto":
-                    acumulado += evento.valor
-                    yield sse({"delta": evento.valor})
-                elif evento.tipo == "descartar":
-                    acumulado = ""
-                    yield sse({"descartar": True})
-                elif evento.tipo == "progreso":
-                    yield sse({"progreso": evento.valor})
-                elif evento.tipo == "navegacion":
-                    destino = evento.valor
-                    yield sse({"navegacion": evento.valor})
-                elif evento.tipo == "formulario":
-                    yield sse({"formulario": evento.valor})
-                elif evento.tipo == "carrito":
-                    # Todas las compras listas de la conversación, no solo
-                    # las de este mensaje.
-                    yield sse({"carrito": evento.valor})
-                elif evento.tipo == "pago":
-                    # La persona pidió pagar: el front llena su carrito real
-                    # con estas compras y abre el modal de pago.
-                    yield sse({"pago": evento.valor})
-                elif evento.tipo == "modelo":
-                    modelo = evento.valor
-                elif evento.tipo == "costo":
-                    costo = evento.valor
-                    yield sse({"usage": {"costo_usd": costo, "modelo": modelo}})
-            if audio is not None and acumulado and settings.agente_voz_respuesta:
-                # Quien habló recibe también la respuesta hablada. Si Polly
-                # falla, no pasa nada: el texto ya llegó.
-                from app.agente import habla
-
-                hablada = habla.audio_de(acumulado)
-                if hablada:
-                    mp3, leido = hablada
-                    yield sse({"audio": {
-                        "formato": "mp3",
-                        "base64": base64.b64encode(mp3).decode("ascii"),
-                        "texto": leido,
-                    }})
-            memoria.guardar(conv)
-        except BedrockError as e:
-            logger.error("Error atendiendo /v2/chat: %s", e)
-            yield sse({"error": str(e)})
-        except Exception:
-            logger.exception("Error inesperado atendiendo /v2/chat")
-            yield sse({"error": "Tuvimos un inconveniente atendiendo tu solicitud. Intenta de nuevo."})
-        finally:
-            yield sse({"done": True})
-            logger.info(
-                "TURNO_AGENTE conv=%s voz=%s pregunta=%r respuesta=%r modelo=%s destino=%s",
-                conv.id, audio is not None, texto, acumulado, modelo, destino,
+            # WhatsApp recibe Ogg/Opus (su formato de nota de voz); la web, MP3.
+            formato_salida = "ogg" if conv.id.startswith("wa:") else "mp3"
+            hablada = habla.audio_de(acumulado, formato_salida)
+            if hablada:
+                sonido, leido = hablada
+                yield {"audio": {
+                    "formato": formato_salida,
+                    "base64": base64.b64encode(sonido).decode("ascii"),
+                    "texto": leido,
+                }}
+        memoria.guardar(conv)
+    except BedrockError as e:
+        logger.error("Error atendiendo al agente: %s", e)
+        yield {"error": str(e)}
+    except Exception:
+        logger.exception("Error inesperado atendiendo al agente")
+        yield {"error": "Tuvimos un inconveniente atendiendo tu solicitud. Intenta de nuevo."}
+    finally:
+        yield {"done": True}
+        logger.info(
+            "TURNO_AGENTE conv=%s voz=%s pregunta=%r respuesta=%r modelo=%s destino=%s",
+            conv.id, audio is not None, texto, acumulado, modelo, destino,
+        )
+        if settings.agente_analitica and texto:
+            analitica.registrar(
+                pregunta=texto,
+                respuesta=acumulado,
+                origen="agente_voz" if audio is not None else "agente",
+                accion=modelo,
+                costo_usd=costo,
+                modulo=modulo,
+                autenticado=autenticado,
+                sesion_id=sesion_id,
             )
-            if settings.agente_analitica and texto:
-                analitica.registrar(
-                    pregunta=texto,
-                    respuesta=acumulado,
-                    origen="agente_voz" if audio is not None else "agente",
-                    accion=modelo,
-                    costo_usd=costo,
-                    modulo=modulo,
-                    autenticado=request.autenticado,
-                    sesion_id=request.sesion_id,
-                )
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )

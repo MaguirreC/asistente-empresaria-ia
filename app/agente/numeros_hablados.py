@@ -89,8 +89,21 @@ def _cifras(grupos: list[int]) -> str | None:
     return texto if 2 <= len(texto) <= 4 else None
 
 
+# Transcribe también entrega el número dicho de a dos como una hora: "al doce
+# treinta y ocho" → "al 12:38" (nota Ogg/Opus de prueba, 17 dic 2026). Tras
+# un disparador y sin nada de hora después (a. m., p. m., horas) es un
+# número jugado: "al 1238".
+_COMO_HORA = re.compile(
+    r"\b(el|al|tengo|ten[ií]a|n[uú]mero|jugu[eé]|juego|jugaba|compr[eé]|con el|del)"
+    r"\s+(\d{1,2}):(\d{2})\b"
+    r"(?!\s*(?:a\.?\s?m\b|p\.?\s?m\b|am\b|pm\b|horas?\b|de la\b|del d[ií]a\b))",
+    re.I,
+)
+
+
 def convertir(texto: str) -> str:
     """El texto con los números jugados dichos en palabras pasados a cifras."""
+    texto = _COMO_HORA.sub(lambda m: f"{m.group(1)} {m.group(2)}{m.group(3)}", texto)
     tokens = [t for t in re.split(r"(\s+|[,.;:¿?¡!])", texto) if t]
     salida: list[str] = []
     i = 0

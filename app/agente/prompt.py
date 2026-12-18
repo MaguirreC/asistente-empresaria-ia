@@ -345,12 +345,26 @@ def _momento(ahora: datetime) -> str:
 
 
 def contexto_del_turno(
-    texto_usuario: str, autenticado: bool, modulo: str | None, por_voz: bool = False
+    texto_usuario: str, autenticado: bool, modulo: str | None, por_voz: bool = False,
+    canal: str = "web",
 ) -> str:
     """El mensaje del usuario con el contexto de la página delante."""
     datos = [_momento(datetime.now(BOGOTA)), f"sesion_iniciada: {'sí' if autenticado else 'no'}"]
     if modulo:
         datos.append(f"pantalla_actual: {modulo}")
+    if canal == "wa":
+        # En WhatsApp no hay pantalla, botones ni modal de pago, y la compra
+        # armada aquí no pasa al carrito de la web (falta definir cómo).
+        datos.append(
+            "canal: WhatsApp. No hay pantalla, botones ni formularios: todo lo "
+            "que digas llega como mensaje de texto, y los enlaces a la web se "
+            "agregan solos después de tu respuesta (no escribas URLs ni digas "
+            "'abajo tienes el botón'). El pago NO está disponible por WhatsApp "
+            "y la compra que armes aquí no aparece en la web: si la persona "
+            "quiere pagar, dile con claridad que por ahora debe hacer la compra "
+            "en la página de Facilísimo, sin prometer que la encontrará armada. "
+            "No le pidas iniciar sesión para continuar aquí."
+        )
     if por_voz:
         # Transcribe puede oír mal un número ("4521" por "4541") o un
         # nombre ("astrosol"). El resumen de la compra ya muestra el número

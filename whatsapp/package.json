@@ -1,0 +1,18 @@
+{
+  "name": "facibot-whatsapp",
+  "version": "1.0.0",
+  "description": "Conector de WhatsApp de Facibot (BuilderBot + Meta)",
+  "main": "app.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env app.js"
+  },
+  "dependencies": {
+    "@builderbot/bot": "1.6.0",
+    "@builderbot/provider-meta": "1.6.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

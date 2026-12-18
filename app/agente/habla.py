@@ -198,27 +198,35 @@ def _polly():
     return boto3.client("polly", region_name=settings.aws_region)
 
 
-def sintetizar(texto: str) -> bytes:
-    """MP3 de `texto` con la voz y el motor configurados."""
+# Formato de salida → parámetros de Polly. "ogg" (Ogg/Opus) es el de las
+# notas de voz de WhatsApp: se envía tal cual, sin convertir. Polly solo
+# acepta 48 kHz en Ogg/Opus (con 16 kHz da InvalidSampleRateException).
+_SALIDA = {
+    "mp3": {"OutputFormat": "mp3", "SampleRate": "24000"},
+    "ogg": {"OutputFormat": "ogg_opus", "SampleRate": "48000"},
+}
+
+
+def sintetizar(texto: str, formato: str = "mp3") -> bytes:
+    """Audio de `texto` (MP3 u Ogg/Opus) con la voz y el motor configurados."""
     r = _polly().synthesize_speech(
         Text=texto,
         TextType="text",
-        OutputFormat="mp3",
-        SampleRate="24000",
         VoiceId=settings.agente_voz_respuesta_voz,
         Engine=settings.agente_voz_respuesta_motor,
+        **_SALIDA[formato],
     )
     return r["AudioStream"].read()
 
 
-def audio_de(texto_respuesta: str) -> tuple[bytes, str] | None:
-    """(mp3, texto leído) o None si no hay qué leer o Polly falló. Nunca
+def audio_de(texto_respuesta: str, formato: str = "mp3") -> tuple[bytes, str] | None:
+    """(audio, texto leído) o None si no hay qué leer o Polly falló. Nunca
     lanza: si el audio falla, la persona igual tiene la respuesta escrita."""
     hablado = texto_hablado(texto_respuesta)
     if not hablado:
         return None
     try:
-        return sintetizar(hablado), hablado
+        return sintetizar(hablado, formato), hablado
     except Exception:
         logger.exception("No se pudo generar el audio de la respuesta")
         return None

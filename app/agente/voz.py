@@ -6,9 +6,9 @@ de trabajos por lotes: no hace falta subir el audio a S3 (no se guarda en
 ningún lado) y responde en uno o dos segundos (probado: una nota de 6,3 s se
 transcribió en 2,2 s, con los números ya en cifras: "al 4521", "2000 pesos").
 
-Formato: **WAV PCM de 16 bits, mono**, entre 8 y 48 kHz. Es lo que graba el
-front con Web Audio. Ogg/Opus (las notas de WhatsApp, que Transcribe acepta
-directo) se agrega en la fase de WhatsApp: aquí no hay cómo probarlo todavía.
+Formatos: **WAV PCM de 16 bits, mono**, entre 8 y 48 kHz (lo que graba el
+front con Web Audio), y **Ogg/Opus** (las notas de WhatsApp), que Transcribe
+acepta directo, sin convertir.
 
 Permiso de IAM necesario: `transcribe:StartStreamTranscription`.
 """
@@ -95,7 +95,31 @@ def _pcm_de_wav(audio: bytes) -> tuple[bytes, int]:
     return pcm, frecuencia
 
 
-async def _transcribir_pcm(pcm: bytes, frecuencia: int, vocabulario: str) -> str:
+def _revisar_ogg(audio: bytes) -> None:
+    """Valida una nota Ogg/Opus (las de WhatsApp) y su duración, o VozError.
+
+    No se decodifica: Transcribe recibe el Ogg tal cual. La duración sale de
+    la posición (granule) de la última página Ogg, que en Opus cuenta
+    muestras a 48 kHz, menos el pre-skip de la cabecera `OpusHead`.
+    """
+    if not audio.startswith(b"OggS") or b"OpusHead" not in audio[:200]:
+        raise VozError("El audio no es una nota de voz Ogg/Opus válida.")
+    cabecera = audio.index(b"OpusHead")
+    pre_skip = int.from_bytes(audio[cabecera + 10:cabecera + 12], "little")
+    ultima = audio.rfind(b"OggS")
+    granule = int.from_bytes(audio[ultima + 6:ultima + 14], "little", signed=True)
+    segundos = max(granule - pre_skip, 0) / 48000
+    if segundos > settings.agente_voz_max_segundos:
+        raise VozError(
+            f"La nota de voz puede durar hasta {settings.agente_voz_max_segundos} "
+            "segundos. Intenta con una más corta."
+        )
+    if segundos < 0.3:
+        raise VozError(MENSAJE_NO_SE_ENTENDIO)
+
+
+async def _transcribir_pcm(pcm: bytes, frecuencia: int, vocabulario: str,
+                           codificacion: str = "pcm") -> str:
     # Import diferido: si el paquete faltara, el resto del agente funciona.
     from amazon_transcribe.client import TranscribeStreamingClient
     from amazon_transcribe.handlers import TranscriptResultStreamHandler
@@ -115,7 +139,7 @@ async def _transcribir_pcm(pcm: bytes, frecuencia: int, vocabulario: str) -> str
     stream = await cliente.start_stream_transcription(
         language_code=settings.agente_voz_idioma,
         media_sample_rate_hz=frecuencia,
-        media_encoding="pcm",
+        media_encoding=codificacion,
         **opciones,
     )
 
@@ -129,15 +153,24 @@ async def _transcribir_pcm(pcm: bytes, frecuencia: int, vocabulario: str) -> str
     return " ".join(p.strip() for p in juntar.partes if p.strip())
 
 
-def transcribir(audio: bytes) -> str:
-    """El texto de una nota de voz WAV. Lanza VozError si no se pudo.
+def transcribir(audio: bytes, formato: str = "wav") -> str:
+    """El texto de una nota de voz. Lanza VozError si no se pudo.
+
+    `formato`: "wav" (el front web) u "ogg" (Ogg/Opus, las notas de
+    WhatsApp, que Transcribe acepta sin convertir; siempre a 48 kHz).
 
     Se llama desde un hilo sin bucle de eventos (el generador de la respuesta
-    SSE corre en el threadpool de Starlette), así que `asyncio.run` sirve.
+    corre en el threadpool de Starlette), así que `asyncio.run` sirve.
     """
-    pcm, frecuencia = _pcm_de_wav(audio)
+    if formato == "ogg":
+        _revisar_ogg(audio)
+        pcm, frecuencia, codificacion = audio, 48000, "ogg-opus"
+    else:
+        pcm, frecuencia = _pcm_de_wav(audio)
+        codificacion = "pcm"
     try:
-        crudo = asyncio.run(_transcribir_pcm(pcm, frecuencia, settings.agente_voz_vocabulario))
+        crudo = asyncio.run(_transcribir_pcm(
+            pcm, frecuencia, settings.agente_voz_vocabulario, codificacion))
     except Exception as e:  # SDK de AWS: credenciales, permisos, red…
         if not settings.agente_voz_vocabulario:
             logger.exception("Falló Amazon Transcribe")
@@ -147,15 +180,14 @@ def transcribir(audio: bytes) -> str:
         logger.exception("Falló Transcribe con el vocabulario %s; se reintenta sin él",
                          settings.agente_voz_vocabulario)
         try:
-            crudo = asyncio.run(_transcribir_pcm(pcm, frecuencia, ""))
+            crudo = asyncio.run(_transcribir_pcm(pcm, frecuencia, "", codificacion))
         except Exception as e2:
             logger.exception("Falló Amazon Transcribe")
             raise VozError(_MENSAJE_FALLO) from e2
     if not crudo:
         raise VozError(MENSAJE_NO_SE_ENTENDIO)
     texto = corregir(crudo)
-    logger.info("Nota de voz transcrita (%.1f s): %r -> %r",
-                len(pcm) / 2 / frecuencia, crudo, texto)
+    logger.info("Nota de voz transcrita (%s): %r -> %r", formato, crudo, texto)
     return texto
 
 
