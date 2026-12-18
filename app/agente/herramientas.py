@@ -101,7 +101,14 @@ HISTORICO_LOTERIA = {
         "número me recomiendas para Boyacá?', '¿cuál es el que más cae en el "
         "Chontico Noche?', 'recomiéndame uno para hoy'). Con `loteria` "
         "analiza esa; sin ella, las principales que juegan el `dia` (por "
-        "defecto hoy).\n"
+        "defecto hoy). Si pide un número de 2 o 3 cifras ('a 3 cifras', "
+        "'para el directo de 3', 'una pata'), pasa `cifras`. Hay tres "
+        "análisis (`enfoque`): 'frecuentes' (por defecto: la cifra que más "
+        "sale en cada posición en el año), 'recientes' (lo mismo en los "
+        "últimos sorteos) y 'repetidos' (los números que más se repitieron, "
+        "con cuántas veces y cuándo). Si ya le mostraste uno y pide otro, más "
+        "análisis, 'otro número' o 've los históricos', usa un enfoque "
+        "distinto: nunca le repitas el mismo análisis.\n"
         "- accion='buscar_numero': si un número ya cayó en el último año, "
         "cuándo y en cuál lotería ('¿el 1238 ha caído?', '¿ese número cayó "
         "hace un año?'). `loteria` es opcional.\n"
@@ -117,6 +124,8 @@ HISTORICO_LOTERIA = {
             "loteria": {"type": "string", "description": "Como la nombró la persona."},
             "dia": {"type": "string", "description": "'hoy', 'mañana', 'el sábado'… Solo para recomendar sin lotería."},
             "numero": {"type": "string", "description": "Para buscar_numero: de 2 a 4 cifras."},
+            "cifras": {"type": "integer", "enum": [2, 3, 4], "description": "Para recomendar: largo del número que pidió. Sin él, el de la lotería (4)."},
+            "enfoque": {"type": "string", "enum": ["frecuentes", "recientes", "repetidos"], "description": "Para recomendar: qué análisis mostrar."},
         },
         "required": ["accion"],
     },

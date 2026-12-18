@@ -247,6 +247,9 @@ class _Turno:
     # Bloques del histórico (recomendación, búsqueda de un número) redactados
     # en código: van antes de la frase del modelo.
     historico: list[str] = field(default_factory=list)
+    # Todo lo que el asistente ya respondió en la conversación: un análisis
+    # del histórico que ya está aquí no se repite (`historico.recomendar`).
+    ya_dicho: str = ""
 
     def carrito_completo(self) -> dict[str, tuple[dict, str]]:
         """Carrito anterior + compras de este turno (estas reemplazan a las
@@ -324,6 +327,7 @@ def responder(
         compras=conv.compras,
         ofertas=conv.ofertas,
         carrito_previo=dict(conv.carrito),
+        ya_dicho="\n".join(m["content"] for m in conv.mensajes if m["role"] == "assistant"),
         sin_venta=modelos.hay_senal_juego_problematico(
             [m["content"] for m in conv.mensajes if m["role"] == "user"] + [texto]
         ),
@@ -572,7 +576,12 @@ def _ejecutar(nombre: str, entrada: dict, turno: _Turno, redactados: list[str]) 
                     "La persona mostró señales de juego problemático: no le "
                     "recomiendes números. Sugiérele con respeto una pausa."
                 )
-            bloque, texto = historico.recomendar(entrada.get("loteria"), entrada.get("dia"))
+            bloque, texto = historico.recomendar(
+                entrada.get("loteria"), entrada.get("dia"),
+                cifras=entrada.get("cifras"), enfoque=entrada.get("enfoque"),
+                # Lo de vueltas anteriores de ESTE turno también cuenta.
+                ya_mostrado=turno.ya_dicho + "\n".join(turno.historico),
+            )
         elif accion == "buscar_numero":
             bloque, texto = historico.buscar_numero(entrada.get("numero"), entrada.get("loteria"))
         else:

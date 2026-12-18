@@ -15,9 +15,11 @@ archivo `.historico_resultados.json`, y si no existe o es de antes de la
 Dos usos, los dos con TODAS las cifras calculadas y redactadas aquí (reglas
 1 y 6 del proyecto: el modelo no cuenta ni escribe números ganadores):
 
-- `recomendar`: el número que se arma con la cifra que más ha salido en cada
-  posición, las terminaciones que más han caído y los números que se
-  repitieron, de una lotería o de las principales de un día. Siempre cierra
+- `recomendar`: tres análisis (`ENFOQUES`), a 2, 3 o 4 cifras: el número que
+  se arma con la cifra que más ha salido en cada posición en el año, lo mismo
+  en los últimos sorteos, y las terminaciones que más se repitieron. De una
+  lotería o de las principales de un día. Un análisis ya mostrado en la
+  conversación no se repite: se pasa al siguiente. Siempre cierra
   diciendo que es azar: lo que salió antes no hace más probable un número.
 - `buscar_numero`: si un número ya cayó en el último año, en cuál lotería y
   qué día.
@@ -345,22 +347,128 @@ def _mas_frecuentes(valores: list[str], cuantos: int) -> list[tuple[str, int]]:
     return [(v, conteo[v]) for v in orden[:cuantos]]
 
 
-def _calcular(lot: dict) -> tuple[str, list[str]]:
-    """(número recomendado, las 3 terminaciones que más han caído). El
-    número se arma con la cifra que más ha salido en cada posición."""
-    sorteos = lot["sorteos"]
+def _calcular(lot: dict, cifras: int | None = None, ultimos: int | None = None) -> tuple[str, list[str]]:
+    """(número recomendado, las 3 terminaciones que más han caído).
+
+    El número se arma con la cifra que más ha salido en cada una de las
+    últimas `cifras` posiciones (todas, si no se dice). Las terminaciones
+    son de 2 cifras a 4 cifras, y de 3 a 3 o menos. Con `ultimos` se cuentan
+    solo los sorteos más recientes.
+    """
+    sorteos = lot["sorteos"][:ultimos] if ultimos else lot["sorteos"]
     largo = Counter(len(n) for _, n in sorteos).most_common(1)[0][0]
     numeros = [n for _, n in sorteos if len(n) == largo]
-    sugerido = "".join(_mas_frecuentes([n[i] for n in numeros], 1)[0][0] for i in range(largo))
-    terminaciones = [t for t, _ in _mas_frecuentes([n[-2:] for n in numeros], 3)]
+    cifras = min(cifras or largo, largo)
+    sugerido = "".join(
+        _mas_frecuentes([n[i] for n in numeros], 1)[0][0] for i in range(largo - cifras, largo)
+    )
+    corte = 2 if cifras == 4 else cifras
+    # Solo las que se repitieron: con pocos sorteos (una semanal tiene ~37 al
+    # año) casi ninguna terminación de 3 cifras sale dos veces, y el
+    # desempate por fecha dejaba los 3 últimos resultados como "los que más
+    # caen".
+    terminaciones = [
+        t for t, veces in _mas_frecuentes([n[-corte:] for n in numeros], 3) if veces >= 2
+    ]
     return sugerido, terminaciones
 
 
-def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str | None, str]:
-    """(bloque para el usuario o None, texto para el modelo)."""
+def _repetidos(lot: dict, cifras: int) -> list[tuple[str, int, str]]:
+    """Las 3 terminaciones de `cifras` cifras que más se repitieron en el
+    año, con cuántas veces y la fecha de la última: [(número, veces, fecha)].
+    Solo las que salieron más de una vez."""
+    sorteos = lot["sorteos"]
+    largo = Counter(len(n) for _, n in sorteos).most_common(1)[0][0]
+    cifras = min(cifras, largo)
+    finales = [(f, n[-cifras:]) for f, n in sorteos if len(n) == largo]
+    salida = []
+    for numero, veces in _mas_frecuentes([t for _, t in finales], 3):
+        if veces < 2:
+            break
+        ultima = next(f for f, t in finales if t == numero)
+        salida.append((numero, veces, ultima))
+    return salida
+
+
+# Los análisis, en el orden en que se ofrecen si la persona pide otro (o si
+# el anterior ya se le mostró en la conversación: no se repite un bloque).
+ENFOQUES = ("frecuentes", "repetidos", "recientes")
+# "Recientes": los últimos sorteos de esa lotería. 10 son ~10 días en una
+# diaria y ~2,5 meses en una semanal.
+SORTEOS_RECIENTES = 10
+
+_QUE_CIFRAS = {2: "a 2 cifras (pata)", 3: "a 3 cifras", 4: "a 4 cifras"}
+
+
+def _bloque_una(lot: dict, cifras: int | None, enfoque: str) -> str | None:
+    """El texto de un análisis de una lotería, o None si no aplica (por
+    ejemplo, nada se repitió)."""
+    nombre = _nombre(lot)
+    a_cifras = f", {_QUE_CIFRAS[cifras]}," if cifras in (2, 3) else ""
+    if enfoque == "repetidos":
+        n = cifras or 3
+        repetidos = _repetidos(lot, n)
+        if not repetidos:
+            return None
+        que = "números completos" if n == 4 else f"terminaciones de {n} cifras"
+        partes = [f"**{num}** ({_veces(v)}, la última el {_fecha(f)})" for num, v, f in repetidos]
+        return f"En **{nombre}**, las {que} que más se han repetido en el último año son {_lista(partes)}."
+    if enfoque == "recientes":
+        sorteos = lot["sorteos"][:SORTEOS_RECIENTES]
+        sugerido, terminaciones = _calcular(lot, cifras, SORTEOS_RECIENTES)
+        texto = (
+            f"Mirando solo los últimos {len(sorteos)} sorteos de **{nombre}** "
+            f"(desde el {_fecha(sorteos[-1][0])}){a_cifras} la cifra que más sale en cada "
+            f"posición arma el **{sugerido}**."
+        )
+        if terminaciones:
+            texto += f" En esos sorteos se repitieron las terminaciones {_lista(terminaciones)}."
+        return texto
+    sugerido, terminaciones = _calcular(lot, cifras)
+    if cifras == 2:
+        texto = (
+            f"Para **{nombre}**{a_cifras} te recomiendo el **{sugerido}**: son las "
+            "cifras que más han salido en las dos últimas posiciones en el último año."
+        )
+        if terminaciones:
+            texto += f" Las patas que más caen son {_lista(terminaciones)}."
+        return texto
+    texto = (
+        f"Para **{nombre}**{a_cifras} te recomiendo el **{sugerido}**: se arma con las "
+        "cifras que más han salido en el último año."
+    )
+    if terminaciones:
+        que = "terminaciones de 3 cifras" if cifras == 3 else "terminaciones"
+        texto += f" Las {que} que más caen son {_lista(terminaciones)}."
+    return texto
+
+
+def recomendar(
+    loteria: str | None = None,
+    dia: str | None = None,
+    cifras: int | None = None,
+    enfoque: str | None = None,
+    ya_mostrado: str = "",
+) -> tuple[str | None, str]:
+    """(bloque para el usuario o None, texto para el modelo).
+
+    `cifras`: 2, 3 o 4 si la persona pidió un número de ese largo.
+    `enfoque`: uno de ENFOQUES (por defecto "frecuentes").
+    `ya_mostrado`: lo que el asistente ya respondió en la conversación. Si
+    el bloque pedido ya está ahí, se usa el siguiente enfoque: repetir el
+    mismo texto ante "otro", "a 3 cifras" o "ve los históricos" se sentía
+    como un loop (producción, 17 dic 2026).
+    """
     h = cargar()
     if h is None:
         return None, "No se pudo consultar el histórico de resultados en este momento."
+    try:
+        cifras = int(cifras) if cifras else None
+    except (TypeError, ValueError):
+        cifras = None
+    if cifras not in (2, 3, 4):
+        cifras = None
+    enfoque = enfoque if enfoque in ENFOQUES else "frecuentes"
 
     ahora = datetime.now(BOGOTA)
     if loteria and loteria.strip():
@@ -394,26 +502,56 @@ def recomendar(loteria: str | None = None, dia: str | None = None) -> tuple[str 
         )
     codigos = [c for c in codigos if c not in pocas]
 
-    if len(codigos) == 1:
-        lot = h.loterias[codigos[0]]
-        sugerido, terminaciones = _calcular(lot)
-        bloque = (
-            f"Para **{_nombre(lot)}** te recomiendo el **{sugerido}**: se arma con las "
-            "cifras que más han salido en el último año. Las terminaciones que más "
-            f"caen son {_lista(terminaciones)}."
+    # El enfoque pedido primero; si no aplica o ya se mostró, los demás.
+    orden = [enfoque] + [e for e in ENFOQUES if e != enfoque]
+    bloque = usado = None
+    sin_datos = set()
+    for e in orden:
+        if len(codigos) == 1:
+            candidato = _bloque_una(h.loterias[codigos[0]], cifras, e)
+            if candidato and "astro" in _normalizar(h.loterias[codigos[0]]["nombre"]):
+                candidato += " El signo lo eliges tú."
+        elif e == "frecuentes":
+            a_cifras = f" {_QUE_CIFRAS[cifras]}" if cifras in (2, 3) else ""
+            lineas = [f"Para las principales de {cuando}{a_cifras}, según lo que más ha caído en el último año:"]
+            for c in codigos:
+                lineas.append(f"- **{_nombre(h.loterias[c])}**: {_calcular(h.loterias[c], cifras)[0]}")
+            candidato = "\n".join(lineas)
+        else:
+            # Para varias loterías a la vez solo va el análisis general: los
+            # demás, una por una, serían un muro de texto.
+            candidato = None
+        if candidato is None:
+            sin_datos.add(e)
+        elif candidato not in ya_mostrado:
+            bloque, usado = candidato, e
+            break
+
+    if bloque is None:
+        return None, (
+            "Ya le mostraste todos los análisis del histórico para esto; no los "
+            "repitas. Dile en una frase que no hay más que mostrar de esa "
+            "lotería y ofrécele otra lotería, otro largo de número (2, 3 o 4 "
+            "cifras) o el número al azar."
         )
-        if "astro" in _normalizar(lot["nombre"]):
-            bloque += " El signo lo eliges tú."
-    else:
-        lineas = [f"Para las principales de {cuando}, según lo que más ha caído en el último año:"]
-        for c in codigos:
-            lineas.append(f"- **{_nombre(h.loterias[c])}**: {_calcular(h.loterias[c])[0]}")
-        bloque = "\n".join(lineas)
     bloque += f"\n\n{_AZAR}"
+    siguientes = [e for e in ENFOQUES if e != usado]
+    nota = ""
+    if usado != enfoque and enfoque in sin_datos:
+        nota = (
+            f" Para '{enfoque}' no hay datos (p. ej. ningún número se repitió en "
+            f"el año), así que se le muestra '{usado}'. Díselo en pocas palabras."
+        )
+    elif usado != enfoque:
+        nota = (
+            f" El análisis '{enfoque}' ya se lo habías mostrado, así que esta vez "
+            f"se le muestra '{usado}'."
+        )
     return bloque, (
         "El sistema ya le muestra a la persona la recomendación con todas las "
-        f"cifras y la aclaración de que es azar. {_CIERRE} Por ejemplo: "
-        "\"¿Te dejo armada la apuesta con alguno de esos números?\""
+        f"cifras y la aclaración de que es azar.{nota} {_CIERRE} Por ejemplo: "
+        "\"¿Te dejo armada la apuesta con alguno de esos números?\" Si pide "
+        f"otro análisis, usa enfoque {' o '.join(repr(e) for e in siguientes)}."
     )
 
 
