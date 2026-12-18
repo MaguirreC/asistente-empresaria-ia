@@ -366,7 +366,7 @@ desplegar **no aplica el cambio**. Hay que subirlo con
 `scripts/desplegar.sh --conocimiento archivo.md`, que primero muestra el
 diff contra S3 (S3 puede tener ediciones del panel que el repo no tiene).
 
-## El agente (`/v2/chat`) — desplegado, falta que el front lo integre
+## El agente (`/v2/chat`) — en producción para todos desde el 17 dic 2026
 
 **Por qué existe.** El negocio pidió (nov 2026) pasar de un bot de menús y
 flujos a un **agente de ventas**: que entienda lo que la persona escribe como
@@ -574,6 +574,17 @@ Se hicieron para el agente pero viven en código que también usa producción:
   (Sonnet): Haiku había inventado la segunda lotería.
 - **El navegador mostraba un banco de pruebas viejo**: `/` se sirve con
   `Cache-Control: no-store`.
+- **La recomendación del histórico se repetía como un loop** (producción,
+  17 dic 2026): "a 3 cifras", "ve los históricos" u "otro" devolvían el
+  mismo bloque del 2999. `historico.recomendar` ahora recibe `cifras` (2, 3
+  o 4) y `enfoque` (`frecuentes`, `repetidos`, `recientes`), y si el bloque
+  ya está en lo que respondió el asistente (`_Turno.ya_dicho`) pasa al
+  siguiente análisis. Solo se listan terminaciones que se repitieron: en
+  una semanal (~37 sorteos) a 3 cifras casi ninguna se repite y el
+  desempate dejaba los 3 últimos resultados como "los que más caen". El
+  prompt pide seguir con la misma lotería y no "corregirse" por bloques que
+  escribió el sistema (el agente decía que el 2999 "no salió de una
+  consulta": en el historial no ve la herramienta).
 
 ### Costo medido
 
@@ -608,12 +619,13 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 
 ### Lo que falta
 
-1. Que el front integre `/v2/chat` (`CONTRATO_FRONT_AGENTE.md`): eventos
-   `carrito`, `pago` y `audio`, Astro automático, y la propuesta de llenar su
-   `CartService` y abrir el modal de pago (por confirmar con ellos). Súper
-   Chance: el front lo agrega como `CHANCE` con `product` 2072 y el valor en
-   `valorDirecto`. El front debe leer la Revancha de Baloto por apuesta (antes
-   leía `formulario.revancha`).
+1. **El front ya usa el agente para todos** desde el 17 dic 2026
+   (`facilisimo-frontend-ventas`, commit `65cdc56`: `chatbotAgente: true` en
+   `environment.prod.ts`; `?agente=0` vuelve a `/chat` en esa pestaña).
+   Verificado en www.facilisimo.co. Pendiente en el front: **no maneja el
+   evento `audio`** (la respuesta hablada no suena; las notas de voz de
+   entrada sí funcionan). Si se agrega, el CSP de `src/index.html` ya permite
+   `media-src blob:`.
 2. **`CORS_ORIGINS=*` en la tarea de producción** (se abrió para las
    pruebas). Volver a `www.facilisimo.co` y `administrativo.facilisimo.co`
    cuando terminen.
@@ -638,9 +650,19 @@ cada modelo cuesta más por la escritura de caché (≈ $0,05 en Haiku y
 4. Activar `AGENTE_ANALITICA` si se quiere en el panel. Vocabulario
    personalizado de Transcribe, opcional.
 5. **WhatsApp**: bloqueado por Meta (ver "WhatsApp: caso con Meta" abajo).
-   La memoria ya acepta otro canal; falta decidir cómo se compra sin una
-   pantalla que prellenar (enlace a la pantalla con el carrito, por
-   ejemplo) y el audio Ogg/Opus de las notas de WhatsApp.
+   **Conector hecho (17 dic 2026, rama `feature/whatsapp-builderbot`)**:
+   `whatsapp/` (BuilderBot + proveedor de Meta, Node) llama a
+   `POST /v2/whatsapp/mensaje` (JSON, conversación `wa:<teléfono>`, exige
+   `X-Conector-Key` = `WHATSAPP_CONECTOR_KEY`; sin ella, 503). Notas de voz
+   Ogg/Opus de entrada (Transcribe directo, `voz._revisar_ogg`) y de salida
+   (Polly `ogg_opus`, solo 48 kHz). El agente sabe que está en WhatsApp
+   (`contexto_del_turno(canal="wa")`): sin botones ni pago. Los botones
+   (`navegacion`) salen como enlaces. Transcribe también entrega el número
+   de a dos como hora ("al 12:38"): `numeros_hablados._COMO_HORA` lo pasa a
+   "al 1238". Probado en local con proveedor simulado (`whatsapp/prueba.js`);
+   **falta probarlo con un token real de Meta**, desplegarlo y definir cómo
+   se paga (la compra armada en WhatsApp no pasa al carrito de la web).
+   Detalle en `whatsapp/README.md`.
 6. Pendientes de negocio en `_PENDIENTES.md`: premio de Astro con "Todos",
    si a Astro se le aplica IVA/retención, Pick 4 con 3 cifras, verificar
    Combinado 3 cifras en el simulador (debería dar $69.748 con $1.000).
@@ -1053,7 +1075,7 @@ repo, hay que traerlos a mano.
 | 5. Router de botones y menú | ✅ Menú numerado, submenús, navegación a módulos, todo gratis |
 | 6. Infraestructura AWS (despliegue) | ✅ ECS Express Mode, conocimiento en S3, analítica en DynamoDB, presupuesto con bloqueo. Despliegue manual con `scripts/desplegar.sh` (el de GitHub Actions sigue bloqueado) |
 | 7. Flujo guiado de compra | 🟡 Chance, Astro, Chance Millonario, Doble Play Regional, Baloto, MiLoto y Betplay completos y probados en local (incluido contra los endpoints reales del backend de ventas). Falta: que el front lo implemente (incluidos `usos_modelo` y `sesion_id`), y las recetas de Lotería/Recargas/Paquetes/Recaudos si el negocio las quiere |
-| 9. Agente conversacional (`/v2/chat`) | 🟡 Desplegado en producción (Haiku 5.5 / Sonnet 5.5, voz y audio). Falta que el front lo integre; WhatsApp bloqueado por el permiso de Meta (ver "El agente") |
+| 9. Agente conversacional (`/v2/chat`) | ✅ En producción para todos en la web desde el 17 dic 2026 (Haiku 5.5 / Sonnet 5.5, voz y audio; el front aún no reproduce la respuesta hablada); WhatsApp bloqueado por el permiso de Meta (ver "El agente") |
 | 8. Panel administrativo | 🟡 Backend listo: `/analitica/resumen` (con intención, tema y usuarios únicos), `/analitica/exportar` (CSV) y `/admin/conocimiento`. Lo construye el front administrativo |
 
 ## Despliegue (Fase 6) — cómo hacerlo
